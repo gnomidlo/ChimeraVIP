@@ -72,7 +72,7 @@ end
 
 function F:add(name)
     if not name_ok(name) then note("Uzycie: /ziom IMIE"); return false end
-    if self.pending then note("Czekam na odmiane. Sprobuj ponownie za chwile."); return false end
+    if self.pending or (C.bestiary and C.bestiary.pending) then note("Czekam na odmiane. Sprobuj ponownie za chwile."); return false end
     self.pending={name=name,forms={},started=false}
     self.timer=tempTimer(10,function()
         F.timer=nil; F.pending=nil

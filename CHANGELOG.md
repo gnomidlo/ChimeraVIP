@@ -1,3 +1,7 @@
+## 0.203
+
+- Bestiariusz: laczenie nazw, rozszerzona paleta, odmien odporny na komunikaty walki.
+
 ## 0.202
 
 - Cechy: usunieto znaczniki skali opisowej [x/y] z obu widokow; wartosci cech i postepy bez zmian.
