@@ -1,10 +1,11 @@
 return {
     name = "ChimeraVIP",
-    version = "0.202",
+    version = "0.203",
     schema = 2,
     tested_upstream = "5.0.1",
     raw_base = "https://raw.githubusercontent.com/gnomidlo/ChimeraVIP/main/",
     changes = {
+        "0.203: Bestiariusz - laczenie nazw, 32 kolory i odmiany podczas walki",
         "0.202: Cechy - bez znacznikow skali opisowej [x/y]",
         "0.201: Bestiariusz - odmiany bossow, trudnosc, notatki i chodzik",
         "0.200: opcjonalne oznaczenia szyku i cztery konfigurowalne kolory",
@@ -115,12 +116,12 @@ return {
         "src/ui/module_controls.lua"
     },
     file_meta = {
-        ["src/features/bestiary.lua"] = {hash="7d98349c47d5c53fd5e3299038f46427c8933bf9", size=16473},
+        ["src/features/bestiary.lua"] = {hash="9f0e5736e128d0fc2fe6aa7a10683f0574bf212a", size=20906},
         ["src/features/formation_highlights.lua"] = {hash="7fa045830f3e3c4d1bfb2885d2b69e60f59785cd", size=7339},
         ["src/features/magia_window.lua"] = {hash="c0be87f0c81253715d50b8a5ac41ae0208d7e299", size=18348},
         ["src/features/magia.lua"] = {hash="082de50b308e4392b61948c1f45961f46d14b096", size=16673},
         ["src/features/retainer_wages.lua"] = {hash="6db1d938e3752cdb09c9009fb9f53cb169aa9ecd", size=9846},
-        ["src/features/friends.lua"] = {hash="987d550451a4ab99f9d99ad06cd04156543148e7", size=6956},
+        ["src/features/friends.lua"] = {hash="0c141ae01cb5278b08670965824faa7981e55dae", size=6995},
         ["plugins/chimeravip_ui/theme.lua"] = {hash="d8a3932eb18dea27aec6e547cb2ba24957069a4f", size=3467},
         ["plugins/chimeravip_ui/actions.lua"] = {hash="3d56011e8712b9cbcb6eb2afd1ae807d18be644d", size=13709},
         ["plugins/chimeravip_ui/conditions.lua"] = {hash="53b7042d08125c19d007cc2d98e4e36d62af2f65", size=9965},
@@ -128,7 +129,7 @@ return {
         ["plugins/chimeravip_ui/layout.lua"] = {hash="6cdc696a44e25ee7a4ff0c717b83e562e0067f99", size=5016},
         ["loader.lua"] = {hash="1381414d89e55d2fad70beb8f42e48098d4b1802", size=4501},
         ["src/init.lua"] = {hash="7bac295e1c55d62228050fc4e5a4d0c386c7c9ec", size=3612},
-        ["src/core/bootstrap.lua"] = {hash="fb9c1f383e7239e3b016900fefaec09d8d6abffa", size=2063},
+        ["src/core/bootstrap.lua"] = {hash="201a68319f751eeaa09df5b7f00e91d0c70cca20", size=2063},
         ["src/core/safety.lua"] = {hash="ab4fca47f610a24ec88b8dad7aedab9baf507578", size=3239},
         ["src/core/util.lua"] = {hash="7561cd9259be9ff0ce74228e9048eef0b5aba280", size=6686},
         ["src/core/hash.lua"] = {hash="362c18bf131c9939d03b59dd50568d66de8f6a5e", size=2118},

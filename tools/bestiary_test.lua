@@ -16,6 +16,8 @@ local function reply()
     for _,s in ipairs({
         "Garbaty wielkouchy troll odmienia sie nastepujaco:",
         "  Mianownik: garbaty wielkouchy troll,",
+        "Troll atakuje cie!",
+        "Walka: trwa",
         " Dopelniacz: garbatego wielkouchego trolla,",
         "   Celownik: garbatemu wielkouchemu trollowi,",
         "    Biernik: garbatego wielkouchego trolla,",
@@ -40,3 +42,19 @@ assert(not B:travel(k))
 chimera_vip.settings.save=function() return false end
 assert(not B:difficulty(k,"IV")); assert(B.data.entries[k].level=="III")
 print("Bestiary parser, persistence, full names and safe navigation: PASS")
+
+chimera_vip.settings.save=function() return true end
+assert(B:add("Sergio","II","druga notatka"))
+for _,s in ipairs({"Sergio odmienia sie nastepujaco:","Mianownik: Sergio,","Dopelniacz: Sergia,","Celownik: Sergiowi,","Biernik: Sergia,","Narzednik: Sergiem,","Miejscownik: Sergiu."}) do B:parse(s) end
+assert(B:merge("sergio",k))
+assert(not B.data.entries[k])
+assert(B.data.entries.sergio.level=="III")
+assert(B.data.entries.sergio.note:find("uwaga",1,true))
+assert(B.data.entries.sergio.note:find("druga notatka",1,true))
+assert(B:resolve(k)=="sergio")
+assert(#B:spans("Sergio atakuje garbatego wielkouchego trolla.")==2)
+B=dofile("src/features/bestiary.lua")
+assert(B:resolve(k)=="sergio")
+assert(#B:spans("Sergia i garbatym wielkouchym trollem")==2)
+assert(B:add("troll")); reply(); assert(not B.data.entries[k])
+print("Bestiary merge, aliases, combat interleaving and reload: PASS")

@@ -20,6 +20,16 @@ local function lower(s)
     for a,b in pairs(polish) do s=s:gsub(a,b) end
     return s:lower()
 end
+local function all_forms(e)
+    local sets={e.forms}
+    for _,forms in ipairs(e.aliases or {}) do sets[#sets+1]=forms end
+    return sets
+end
+local function title(e)
+    local names={}
+    for _,forms in ipairs(all_forms(e)) do names[#names+1]=forms[1] end
+    return table.concat(names," | ")
+end
 local function link(label,method,key,arg)
     local action="chimera_vip.bestiary:"..method.."("..string.format("%q",key or "")
     if arg~=nil then action=action..","..string.format("%q",arg) end
@@ -51,6 +61,13 @@ if type(saved)=="table" then
             if ok then
                 e=U.deep_copy(e); e.level=levels[e.level] and e.level or "?"
                 e.note=type(e.note)=="string" and e.note or ""
+                local aliases={}
+                for _,forms in ipairs(type(e.aliases)=="table" and e.aliases or {}) do
+                    local good=type(forms)=="table" and #forms==6
+                    if good then for i=1,6 do if not valid(forms[i]) then good=false end end end
+                    if good then aliases[#aliases+1]=forms end
+                end
+                e.aliases=aliases
                 B.data.entries[k]=e
             end
         end
@@ -59,9 +76,11 @@ end
 function B:rebuild()
     local owners={}
     for k,e in pairs(self.data.entries) do
-        for _,f in ipairs(e.forms) do
+        for _,forms in ipairs(all_forms(e)) do
+        for _,f in ipairs(forms) do
             f=lower(f)
             if owners[f]==nil then owners[f]=k elseif owners[f]~=k then owners[f]=false end
+        end
         end
     end
     self.forms={}
@@ -101,7 +120,7 @@ function B:add(query,level,n)
     local loc=self:snapshot()
     if not loc then note("Brak aktualnej lokacji GMCP."); return false end
     self.pending={query=query,location=loc,forms={},level=level or "?",note=n or ""}
-    self.timer=tempTimer(10,function() B.timer=nil; B.pending=nil; note("Brak pelnej odmiany; nic nie zapisano.") end)
+    self.timer=tempTimer(20,function() B.timer=nil; B.pending=nil; note("Brak pelnej odmiany; nic nie zapisano. Sprawdz odpowiedz na odmien.") end)
     send("odmien "..query,false); return true
 end
 function B:parse(text)
@@ -125,6 +144,12 @@ function B:parse(text)
     end
     if not p.header then return end
     local label,value,ending=text:match("^%s*([A-Za-z]+):%s*(.-)([,.])%s*$")
+    -- Ignore unrelated combat lines; validate only grammatical rows.
+    local recognized=false
+    for _,case in ipairs(cases) do
+        if text:match("^%s*"..case..":") then recognized=true; break end
+    end
+    if not recognized then return end
     local i=#p.forms+1
     if label~=cases[i] or not valid(value) or ending~=(i==6 and "." or ",")
         or (i==1 and lower(value)~=lower(p.header)) then self:cancel(); note("Niepelna odmiana; nic nie zapisano."); return end
@@ -132,7 +157,11 @@ function B:parse(text)
     if i~=6 then return end
     self:cancel()
     local k=lower(p.forms[1])
-    if self.data.entries[k] then note("Boss juz zapisany; dane pozostaly bez zmian."); self:card(k); return end
+    for owner,e in pairs(self.data.entries) do
+        for _,forms in ipairs(all_forms(e)) do
+            if lower(forms[1])==k then note("Boss juz zapisany; dane pozostaly bez zmian."); self:card(owner); return end
+        end
+    end
     local now=self:snapshot()
     if not now or now.hash~=p.location.hash or now.instance~=p.location.instance then note("Lokacja zmienila sie; ponow dodawanie."); return end
     local data=U.deep_copy(self.data)
@@ -176,8 +205,13 @@ function B:resolve(q)
     q=lower(trim(q))
     if self.data.entries[q] then return q end
     local found
-    for k in pairs(self.data.entries) do
-        if q~="" and k:find(q,1,true) then
+    for k,e in pairs(self.data.entries) do
+        for _,forms in ipairs(all_forms(e)) do if lower(forms[1])==q then return k end end
+    end
+    for k,e in pairs(self.data.entries) do
+        local matched=false
+        for _,forms in ipairs(all_forms(e)) do if q~="" and lower(forms[1]):find(q,1,true) then matched=true end end
+        if matched then
             if found then note("Wiele pasujacych bossow; wybierz z /boss."); return nil end
             found=k
         end
@@ -199,7 +233,7 @@ function B:list(filter)
     for _,k in ipairs(keys) do
         local e=self.data.entries[k]
         if last~=e.level then last=e.level; out("\n"..last.." - "..levels[last],self.data.colors[last]) end
-        out("  ◆ "..e.forms[1],self.data.colors[e.level])
+        out("  ◆ "..title(e),self.data.colors[e.level])
         local l=e.location or {}
         out("    "..(l.area or "").." / "..(l.name or l.hash or "Brak lokacji"),"#A9AFBF")
         hecho("    "); link("Idz","travel",k); link("Szczegoly","card",k); hecho("\n")
@@ -213,7 +247,7 @@ function B:card(k)
     local e=self.data.entries[k]; if not e then return end
     local l=e.location or {}
     hecho("\n#C7B9E8BESTIARIUSZ\n")
-    out("◆ "..e.forms[1],self.data.colors[e.level])
+    out("◆ "..title(e),self.data.colors[e.level])
     out("  "..(l.area or "").." / "..(l.name or l.hash or "Brak lokacji"))
     out("  Mapper: "..tostring(mapped(l.hash) or "brak")..((l.instance and l.instance~=0) and " (instancja)" or ""))
     out("  Trudnosc: "..e.level.." - "..levels[e.level])
@@ -221,7 +255,7 @@ function B:card(k)
     hecho("\n"); out("  Notatka: "..(e.note~="" and e.note or "Brak"))
     link("Idz","travel",k); link("Mapa","show_map",k); link("Notatka","edit_note",k)
     link("Zmien lokacje","relocate",k); hecho("\n")
-    link("Odmiany","inflections",k); link("Usun","confirm_remove",k); link("Lista","list",""); hecho("\n")
+    link("Odmiany","inflections",k); link("Polacz","merge_picker",k); link("Usun","confirm_remove",k); link("Lista","list",""); hecho("\n")
 end
 function B:change(k,field,value)
     if not self.data.entries[k] then return false end
@@ -242,7 +276,55 @@ function B:relocate(k)
 end
 function B:inflections(k)
     local e=self.data.entries[k]; if not e then return end
-    for i,f in ipairs(e.forms) do out(cases[i]..": "..f,self.data.colors[e.level]) end
+    for _,forms in ipairs(all_forms(e)) do
+        out(forms[1],self.data.colors[e.level])
+        for i,f in ipairs(forms) do out(cases[i]..": "..f,self.data.colors[e.level]) end
+    end
+end
+function B:merge_picker(k)
+    if not self.data.entries[k] then return end
+    note("Polacz z: "..title(self.data.entries[k]))
+    local keys={}
+    for other in pairs(self.data.entries) do if other~=k then keys[#keys+1]=other end end
+    table.sort(keys)
+    for _,other in ipairs(keys) do
+        out(title(self.data.entries[other]))
+        link("Polacz","confirm_merge",k,other); hecho("\n")
+    end
+    link("Anuluj","card",k); hecho("\n")
+end
+function B:confirm_merge(k,other)
+    local a,b=self.data.entries[k],self.data.entries[other]
+    if not a or not b or k==other then return false end
+    local x,y=a.location or {},b.location or {}
+    if not x.hash or x.hash~=y.hash or x.instance~=y.instance then
+        note("Rozne lokacje. Najpierw uzgodnij lokacje obu wpisow; nic nie zmieniono."); return false
+    end
+    note("Polaczyc "..title(a).." | "..title(b).."? Zachowam wyzsza trudnosc i obie notatki.")
+    link("Tak","merge",k,other); link("Anuluj","card",k); hecho("\n")
+end
+function B:merge(k,other)
+    local a,b=self.data.entries[k],self.data.entries[other]
+    if not a or not b or k==other then return false end
+    local x,y=a.location or {},b.location or {}
+    if not x.hash or x.hash~=y.hash or x.instance~=y.instance then note("Rozne lokacje; przerwano."); return false end
+    local data=U.deep_copy(self.data)
+    a,b=data.entries[k],data.entries[other]
+    -- Prefer the shorter, usually proper, name; keep every full declension.
+    if #b.forms[1]<#a.forms[1] then k,other=other,k; a,b=b,a end
+    a.aliases=a.aliases or {}
+    local seen={}
+    for _,forms in ipairs(all_forms(a)) do seen[lower(forms[1])]=true end
+    for _,forms in ipairs(all_forms(b)) do
+        if not seen[lower(forms[1])] then a.aliases[#a.aliases+1]=forms; seen[lower(forms[1])]=true end
+    end
+    local rank={IV=4,III=3,II=2,I=1,["?"]=0}
+    if rank[b.level]>rank[a.level] then a.level=b.level end
+    if b.note~="" and b.note~=a.note then a.note=a.note=="" and b.note or (a.note.." / "..b.note) end
+    a.created=math.min(tonumber(a.created) or os.time(),tonumber(b.created) or os.time())
+    data.entries[other]=nil
+    if self:commit(data) then self:card(k); return true end
+    return false
 end
 function B:confirm_remove(k)
     if not self.data.entries[k] then return end
@@ -288,8 +370,9 @@ function B:colors(level)
         out(v.." "..levels[v],self.data.colors[v]); link("Wybierz","colors",v); hecho("\n")
     end
     if levels[level] then
-        for _,hex in ipairs({"#A9AFBF","#A8DCC2","#EFD8A6","#F2B08A","#F0A8B8","#C7B9E8","#AFCBF4","#FF4545","#00FF80"}) do
+        for i,hex in ipairs({"#A9AFBF","#D8DCE6","#FFFFFF","#A8DCC2","#86EFAC","#34D399","#22C55E","#00FF80","#99F6E4","#2DD4BF","#67E8F9","#22D3EE","#AFCBF4","#60A5FA","#3B82F6","#C7B9E8","#A78BFA","#9966CC","#D8B4FE","#E879F9","#F0A8B8","#F472B6","#FB7185","#FF4545","#FCA5A5","#F2B08A","#FB923C","#F97316","#EFD8A6","#FDE047","#FACC15","#D4A373"}) do
             hechoLink(hex.." ■ "..hex.." ", "chimera_vip.bestiary:set_color("..string.format("%q,%q",level,hex)..")","Ustaw kolor",true)
+            if i%4==0 then hecho("\n") end
         end
         hecho("\n")
     end
@@ -303,6 +386,7 @@ function B:help()
     out("/boss [I-IV|?] | /boss NAZWA | /boss dodaj CEL [I-IV] [notatka]")
     out("/boss idz|mapa|lokacja|usun|odmiany NAZWA")
     out("/boss trudnosc NAZWA IV | /boss notatka NAZWA | tekst")
+    out("/boss polacz NAZWA | DRUGA NAZWA")
     out("/bosskolor [I-IV #RRGGBB|on|off]")
 end
 function B:command(s)
@@ -316,6 +400,15 @@ function B:command(s)
         if not q then q,v=arg:match("^(.-)%s+(I[IV]*)$") end
         if q and levels[v] then return self:add(q,v,n) end
         return self:add(arg)
+    elseif cmd=="polacz" then
+        local a,b=arg:match("^(.-)%s*|%s*(.+)$")
+        if a then
+            local k,other=self:resolve(a),self:resolve(b)
+            if k and other then return self:confirm_merge(k,other) end
+        else
+            local k=self:resolve(arg); if k then return self:merge_picker(k) end
+        end
+        return
     elseif cmd=="trudnosc" then
         local q,v=arg:match("^(.-)%s+(%S+)$")
         if q and levels[v] then local k=self:resolve(q); if k then return self:difficulty(k,v) end end
