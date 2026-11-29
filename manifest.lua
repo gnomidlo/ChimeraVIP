@@ -163,7 +163,7 @@ return {
         ["src/features/retainer_progress.lua"] = {hash="8aa0930be8f286029f812d0e41d9018a357bb403", size=13991},
         ["src/features/equipment_view.lua"] = {hash="14d6f882f2b48d1b937603949a7d21b81027e49b", size=1721},
         ["src/features/weapon_info.lua"] = {hash="ace201cdccb8d97bd541ad7662bf4fcd6e0e773c", size=17392},
-        ["src/features/blacksmith_info.lua"] = {hash="085ce92a514c6dfc5f06b05d8650d2d1e84093c1", size=8946},
+        ["src/features/blacksmith_info.lua"] = {hash="6ed040a648fe2cd4c666f592c4d974b53a328d3b", size=8964},
         ["src/ui/footer_controls.lua"] = {hash="7c5cc9bd01de155992a81f520475ba72b2096061", size=12941},
         ["src/ui/module_controls.lua"] = {hash="a2c5d747bedc7b91d6d3b23d19b12b797e627a0c", size=3618},
     },

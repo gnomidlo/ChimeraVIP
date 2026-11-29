@@ -172,7 +172,7 @@ function B:install()
                 return P[key] .. "  ◆ " .. label:sub(1,-2)
             end)
         end
-        self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(U.pcre_escape(label), function()
+        self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger("^.*" .. U.pcre_escape(label) .. ".*$", function()
             if U.trim(matches[1]) == label and label:sub(-1) == "!" then return end
             if type(selectString) ~= "function" then return end
             local pos = selectString(label, 1)
