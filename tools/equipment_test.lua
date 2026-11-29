@@ -17,7 +17,7 @@ chimera_vip = {}
 dofile("src/core/util.lua")
 chimera_vip.magia = {
     parse_duration=function(raw) return tonumber(raw:match("^(%d+) godzin$")) and tonumber(raw:match("^(%d+) godzin$"))*3600 end,
-    format=function(s) return "~"..s/3600.."h" end,
+    format=function(s) return "~" .. tostring(s / 3600) .. "h" end,
     color=function() return "#EFD8A6" end,
 }
 local W = dofile("src/features/weapon_info.lua")
