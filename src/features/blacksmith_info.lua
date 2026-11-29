@@ -55,12 +55,7 @@ local function rewrite(renderer)
     local P = U.palette()
     local text = renderer(P, unpack(matches, 2))
     if type(text) ~= "string" or text == "" then return end
-    if U.gag_line() then
-        -- deleteLine() can leave the cursor at the end of the previous line.
-        -- Start on a new line as well as ending on one, including consecutive replacements.
-        hecho("\n" .. text .. "\n")
-        if type(resetFormat) == "function" then resetFormat() end
-    end
+    U.replace_color_line(text)
 end
 
 function B:install()

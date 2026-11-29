@@ -1,3 +1,9 @@
+## 0.207
+
+- Ocena broni i pancerza: rozpoznane linie zastepowane w miejscu przez hreplaceLine, bez gagowania, buforow, timerow i dodatkowej karty. KP zachowuje trzy grupy obrazen; rozpoznaje kolejnosc KP przed ocena. Nieznane linie pozostaja widoczne.
+- Kowalstwo: ten sam mechanizm zamiany linii bez sztucznych znakow nowej linii; statystyki serii zachowane.
+- Maksymalny stan bez znanego rodzaju sprzetu pokazuje maks. zamiast zgadywac skale 5/7.
+
 ## 0.206
 
 - Kowalstwo: zakonczenie serii, licznik przedmiotow, suma faktycznego odzysku i komunikatow wprawienia dla kompletnie obserwowanej serii. Oplata pozostaje planowana, nie potwierdzona.
