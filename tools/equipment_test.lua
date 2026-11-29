@@ -1,161 +1,102 @@
-local output = {}
-local timers = {}
-local next_timer_id = 0
-function hecho(text) output[#output + 1] = tostring(text or "") end
-function tempTimer(seconds, callback)
-    next_timer_id = next_timer_id + 1
-    timers[next_timer_id] = {seconds=seconds, callback=callback}
-    return next_timer_id
-end
-function killTimer(id) timers[id] = nil end
-local triggers, gagged = {}, 0
-function tempRegexTrigger(pattern, callback)
-    triggers[#triggers+1] = {pattern=pattern, callback=callback}
+local output, triggers = {}, {}
+local line_no = 0
+function hreplaceLine(s) output[#output+1] = s end
+function hecho() error("unexpected echo from appraisal") end
+function deleteLine() error("unexpected gag from appraisal") end
+function tempTimer() error("unexpected appraisal timer") end
+function getLineNumber() return line_no end
+function tempRegexTrigger(pattern, cb)
+    triggers[#triggers+1] = {pattern=pattern,cb=cb}
     return #triggers
 end
-function deleteLine() gagged = gagged + 1 end
 function tempAlias() return 1 end
 function killTrigger() end
 function killAlias() end
-function getMudletHomeDir() return "/tmp" end
-
+function resetFormat() end
 chimera_vip = {}
 dofile("src/core/util.lua")
-chimera_vip.magia={
-    parse_duration=function(text)
-        return text=="25 godzin" and 25*3600 or nil
-    end,
-    format=function(s) return s==25*3600 and "~25h" or "?" end,
+chimera_vip.magia = {
+    parse_duration=function(raw) return tonumber(raw:match("^(%d+) godzin$")) and tonumber(raw:match("^(%d+) godzin$"))*3600 end,
+    format=function(s) return "~" .. tostring(s / 3600) .. "h" end,
     color=function() return "#EFD8A6" end,
 }
-dofile("src/features/weapon_info.lua")
-local W = chimera_vip.weapon_info
-
-local function flush_short_timers()
-    local pending = timers
-    timers = {}
-    for _, timer in pairs(pending) do
-        if timer.seconds < W.capture_timeout then timer.callback() end
-    end
-end
-
-local function summary(condition, kind)
-    output = {}
-    W:start("testowy przedmiot")
-    W:on_condition(condition)
-    if kind == "weapon" then
-        W:on_weapon_header("miecz", "jednoreczny")
-        W:on_weapon_scores("dobre", 5, "dobra", 5)
-    else
-        W:on_armor("prawe ramie 15/15/15")
-    end
-    flush_short_timers()
-    return table.concat(output)
-end
-
-for _, ending in ipairs({"lekko podniszczony", "lekko podniszczona", "lekko podniszczone"}) do
-    assert(summary(ending, "armor"):find("4/5", 1, true), ending)
-end
-for _, ending in ipairs({
-    "gotowy sie rozpasc w kazdej chwili",
-    "gotowa sie rozpasc w kazdej chwili",
-    "gotowe sie rozpasc w kazdej chwili",
-}) do
-    assert(summary(ending, "armor"):find("1/5", 1, true), ending)
-end
-assert(summary("w znakomitym stanie", "armor"):find("5/5", 1, true))
-assert(summary("w znakomitym stanie", "weapon"):find("7/7", 1, true))
-assert(summary("liczne walki wyryly swoje pietno", "weapon"):find("5/7", 1, true))
-assert(summary("wymagaja natychmiastowej konserwacji", "weapon"):find("2/7", 1, true))
-
-output = {}
-W:start("wzmacniana drewniana tarcze")
-W:on_condition("lekko podniszczona")
-W:on_physical("wzmacniana drewniana tarcza", "3700", "gramow", "1500")
-W:on_value("15 srebrnych i 10 miedzianych monet")
-W:on_duration("dlugo")
-W:on_shield_parry_text("zle")
-W:on_armor("prawe ramie 15/15/15")
-W:on_shield_parry("36")
-flush_short_timers()
-local shield = table.concat(output)
-assert(shield:find("OCENA", 1, true) and shield:find("wzmacniana drewniana tarcza", 1, true))
-assert(shield:find("stan: ", 1, true) and shield:find("4/5", 1, true))
-assert(shield:find("15s", 1, true) and shield:find("10m", 1, true))
-assert(shield:find("3.7 kg", 1, true) and shield:find("1500 ml", 1, true))
-assert(shield:find("24-48h", 1, true))
-assert(shield:find("PAROWANIE", 1, true))
-assert(shield:find("WKLAD:", 1, true) and shield:find("36", 1, true))
-assert(shield:find("OCENA:", 1, true) and shield:find("zle", 1, true))
-
-output = {}
-W:start("masywny wyszczerbiony tasak")
-W:on_condition("w znakomitym stanie")
-W:on_physical("masywny wyszczerbiony tasak", "1700", "gramow", "630")
-W:on_value("3 zlotych, 10 srebrnych i 10 miedzianych monet")
-W:on_duration("dlugo")
-W:on_weapon_header("miecz", "jednoreczna")
-W:on_damage("klute i ciete")
-W:on_weapon_scores("srednio", "20", "bardzo skuteczne", "31")
-assert(not table.concat(output):find("OCENA", 1, true), "podsumowanie nie powinno wyprzedzac linii o magii")
-W:on_magic_expiry("25 godzin")
-W:on_magic()
-local magic_weapon = table.concat(output)
-assert(magic_weapon:find("OCENA - masywny wyszczerbiony tasak  |  MAGIA", 1, true))
-assert(magic_weapon:find("stan: ", 1, true) and magic_weapon:find("7/7", 1, true))
-assert(magic_weapon:find("WYW: ", 1, true) and magic_weapon:find("20", 1, true))
-assert(magic_weapon:find("trwalosc: ", 1, true) and magic_weapon:find("~25h", 1, true))
-assert(select(2,magic_weapon:gsub("MAGIA",""))==1,"no duplicate MAGIC label")
-assert(magic_weapon:find("SKUT: ", 1, true) and magic_weapon:find("31", 1, true))
-flush_short_timers()
-magic_weapon = table.concat(output)
-assert(select(2, magic_weapon:gsub("OCENA %-", "")) == 1, "podsumowanie nie moze sie powielic")
+local W = dofile("src/features/weapon_info.lua")
 local function fire(prefix, raw, ...)
-    for _, trigger in ipairs(triggers) do
-        if trigger.pattern:sub(1,#prefix) == prefix then
-            matches = {raw, ...}
-            trigger.callback()
-            return
+    line_no = line_no + 1
+    local before = #output
+    for _, t in ipairs(triggers) do
+        if t.pattern:sub(1,#prefix) == prefix then
+            matches = {raw,...}
+            t.cb()
+            if #output == before then return nil end
+            assert(#output == before+1,"one in-place replacement")
+            local result = output[#output]:gsub("#%x%x%x%x%x%x","")
+            assert(result:sub(1,1) ~= "\n" and result:sub(-1) ~= "\n","no synthetic line breaks at edges")
+            return result
         end
     end
-    error("trigger not found: " .. prefix)
+    error("missing trigger: "..prefix)
 end
-output, gagged = {}, 0
-fire("^Oceniasz starannie", "Oceniasz starannie mlot.", "mlot")
-fire("^Oceniasz, ze", "Oceniasz, ze mlot wazy 7400 gramow, zas jego objetosc wynosi 2300 mililitrow.", "mlot","7400","gramow","2300")
-fire("^Wydaje ci sie, ze jest wart", "Wydaje ci sie, ze jest wart 16 zlotych, 13 srebrnych i 4 miedzianych monet.", "16 zlotych, 13 srebrnych i 4 miedzianych monet")
-fire("^Wyglada na to, ze mogl", "Wyglada na to, ze moglby ci jeszcze dlugo sluzyc.", "dlugo")
-fire("^Typ broni:", "Typ broni: mlot Chwyt: jednoreczna", "mlot","jednoreczna")
-fire("^Obrazenia:", "Obrazenia: obuchowe", "obuchowe")
-fire("^Wywazenie:", "Wywazenie: kiepsko [13] Skutecznosc: niezwykle skuteczne [33]", "kiepsko","13","niezwykle skuteczne","33")
-fire("^Ta bronia", "Ta bronia mozna zadawac obrazenia obuchowe, do jej wykonania uzyto takze stali i srebra.", "obuchowe","stali i srebra")
-assert(gagged == 8)
-flush_short_timers()
-local compact = table.concat(output)
-for _, expected in ipairs({"OCENA", "7.4 kg", "2300 ml", "16z", "13s", "4m", "24-48h", "stali i srebra", "46"}) do
-    assert(compact:find(expected,1,true), expected)
+local function has(text,...)
+    assert(text,"missing replacement")
+    for _, v in ipairs({...}) do assert(text:find(v,1,true),v..": "..text) end
 end
-assert(not compact:find("Oceniasz, ze",1,true))
-assert(not compact:find("Ta bronia mozna",1,true))
-output, gagged = {}, 0
-fire("^Oceniasz starannie", "Oceniasz starannie buzdygan.", "buzdygan")
-fire("^Wydaje ci sie, ze ta bron", "Wydaje ci sie, ze ta bron bedzie ci jeszcze troszke sluzyc.", "troszke")
-fire("^Rozsypie sie", "Rozsypie sie w pyl za okolo 25 godzin.", "25 godzin")
-fire("^Typ broni:", "Typ broni: maczuga Chwyt: jednoreczna", "maczuga","jednoreczna")
-fire("^Wywazenie:", "Wywazenie: kiepsko [15] Skutecznosc: niezwykle skuteczne [35]", "kiepsko","15","niezwykle skuteczne","35")
-fire("^Sadzac po", "Sadzac po delikatnym drzeniu, w tej broni zostala zakleta jakas magia.")
-assert(gagged == 6)
-assert(table.concat(output):find("MAGIA",1,true))
-assert(table.concat(output):find("~25h",1,true))
-assert(not table.concat(output):find("Rozsypie sie",1,true))
-output, gagged = {}, 0
-fire("^Oceniasz starannie", "Oceniasz starannie tarcze.", "tarcze")
-fire("^Oceniasz, ze", "Oceniasz, ze tarcza wazy 500 gramow, zas jej objetosc wynosi 200 mililitrow.", "tarcza","500","gramow","200")
-fire("^Klasa pancerza", "Klasa pancerza (klute/ciete/obuchowe): ramie 5/6/7.", "ramie 5/6/7")
-assert(table.concat(output):find("Oceniasz, ze tarcza",1,true), "armor raw text restored")
-flush_short_timers()
-output, gagged = {}, 0
-fire("^Oceniasz starannie", "Oceniasz starannie nieznany przedmiot.", "nieznany przedmiot")
-W:reset_capture()
-assert(table.concat(output):find("Oceniasz starannie nieznany przedmiot.",1,true))
-print("Equipment tests: PASS")
+local armor = [[^Klasa pancerza]]
+local start = "^Oceniasz starannie"
+local condition = [[^Wyglada na to, ze jest (w]]
+local explicit = [[^Wyglada na to, ze jest (.+?)]]
+local physical = "^Oceniasz, ze"
+local value = "^Wydaje ci sie, ze jest wart"
+local expiry = "^Rozsypie sie"
+local typ = "^Typ broni:"
+local score = "^Wywazenie:"
+-- Actual order from the reported magical plate armor: KP precedes the title.
+has(fire(armor,"KP","tulow 45/46/45, nogi 39/40/39, prawe ramie 38/42/38, lewe ramie 38/42/38, prawa dlon 37/39/37, lewa dlon 37/39/37"),
+    "KP:","KLUTE:","CIETE:","OBUCHOWE:","tulow: 45","tulow: 46","lewa dlon: 39")
+has(fire(start,"Oceniasz starannie runiczna rycerska zbroje plytowa.","runiczna rycerska zbroje plytowa"),"OCENA - runiczna rycerska zbroje plytowa")
+has(fire(condition,"stan","w znakomitym stanie"),"Stan: 5/5")
+has(fire(physical,"waga","runiczna rycerska zbroja plytowa","18","kilogramow","5500"),"Waga: 18 kg","Objetosc: 5500 ml")
+has(fire(value,"wartosc","36 zlotych, 13 srebrnych i 4 miedzianych monet"),"36z 13s 4m")
+has(fire(expiry,"magia","27 godzin"),"Trwalosc magii: ~27h")
+assert(#output == 6,"no appended second card")
+-- Next appraisal starts fresh, not with the previous armor kind.
+has(fire(start,"ocena","mlot"),"OCENA")
+has(fire(condition,"stan","w znakomitym stanie"),"znakomity (maks.)")
+has(fire(physical,"waga","mlot","7400","gramow","2300"),"7.4 kg","2300 ml")
+has(fire(value,"wartosc","16 zlotych, 13 srebrnych i 4 miedzianych monet"),"16z 13s 4m")
+has(fire("^Wyglada na to, ze mogl","czas","dlugo"),"24-48h")
+has(fire(typ,"typ","mlot","jednoreczna"),"Typ: mlot","Chwyt: jednoreczna")
+has(fire(condition,"stan","w znakomitym stanie"),"7/7")
+has(fire("^Obrazenia:","obrazenia","obuchowe"),"Obrazenia: obuchowe")
+has(fire(score,"wyniki","kiepsko","13","niezwykle skuteczne","33"),"WYW: 13","SKUT: 33","SUMA: 46")
+local materials = fire("^Ta bronia","materialy","obuchowe","stali i srebra")
+has(materials,"Materialy: stali i srebra")
+assert(not materials:find("Obrazenia",1,true))
+has(fire("^Ta bronia","materialy","klute","drewna"),"Materialy: drewna","Obrazenia: klute")
+has(fire("^Wydaje ci sie, ze ta bron","czas","troszke"),"6-24h")
+has(fire(expiry,"magia","30 godzin"),"~30h")
+has(fire("^Sadzac po","magia"),"Magia: zakleta")
+has(fire(explicit,"stan","nieznany","4","7"),"4/7")
+-- Armor and shield variants; preserve unknown chunks and all non-parry prefix.
+has(fire(start,"ocena","tarcze"),"OCENA")
+for _, description in ipairs({"lekko podniszczony","lekko podniszczona","lekko podniszczone"}) do
+    has(fire(condition,"stan",description),"4/5")
+end
+for _, description in ipairs({"gotowy sie rozpasc w kazdej chwili","gotowa sie rozpasc w kazdej chwili","gotowe sie rozpasc w kazdej chwili"}) do
+    has(fire(condition,"stan",description),"1/5")
+end
+assert(fire(armor,"KP","tulow 5/6/7, nieznany wpis") == nil)
+has(fire([[^(.*?)Ponadto]],"parowanie","Inny opis. ","zle"),"Inny opis.","Parowanie: zle")
+has(fire("^Efektywny wklad","wklad","36"),"Parowanie (wklad): 36")
+assert(fire(value,"wartosc","12 nieznanych monet") == nil)
+-- An effects report outside an appraisal must retain its original expiry text.
+line_no = line_no + 30
+assert(fire(expiry,"magia","25 godzin") == nil)
+-- Physical-only appraisal remains usable, without delayed card.
+has(fire(physical,"waga","topor","1234","gramow","700"),"OCENA - topor","1.234 kg")
+assert(W.capture_timer == nil and W.summary_timer == nil)
+local api = hreplaceLine
+hreplaceLine = nil
+assert(fire(start,"ocena","mlot") == nil)
+hreplaceLine = api
+print("Equipment in-place replacement tests: PASS")

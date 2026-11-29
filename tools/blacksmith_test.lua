@@ -1,11 +1,12 @@
-local output, triggers, gagged = {}, {}, 0
-function hecho(s) output[#output+1] = s end
+local output, triggers, replaced = {}, {}, 0
+function hreplaceLine(s) output[#output+1] = s; replaced = replaced + 1 end
+function hecho() error('unexpected echo') end
 function tempRegexTrigger(pattern, cb)
     triggers[#triggers+1] = {pattern=pattern, cb=cb}
     return #triggers
 end
 function killTrigger() end
-function deleteLine() gagged = gagged + 1 end
+function deleteLine() error('unexpected gag') end
 function resetFormat() end
 
 chimera_vip = {}
@@ -21,15 +22,15 @@ local function check(prefix, captures, expected)
     output = {}
     matches = {"original"}
     for _, capture in ipairs(captures) do matches[#matches+1] = capture end
-    local before = gagged
+    local before = replaced
     selected.cb()
-    assert(gagged == before+1, "one replacement per message")
+    assert(replaced == before+1, "one in-place replacement per message")
     local rendered = table.concat(output):gsub("#%x%x%x%x%x%x", "")
     for _, value in ipairs(expected) do
         assert(rendered:find(value,1,true), value .. ": " .. rendered)
     end
-    assert(rendered:sub(1,1) == "\n", "replacement must start on a new line")
-    assert(rendered:sub(-1) == "\n", "replacement must end on a new line")
+    assert(rendered:sub(1,1) ~= "\n", "no artificial leading newline")
+    assert(rendered:sub(-1) ~= "\n", "no artificial trailing newline")
     assert(not rendered:find("KOWAL -",1,true))
 end
 
@@ -67,7 +68,8 @@ for _, t in ipairs(triggers) do
     end
 end
 check("^Seria rozbiorek zakonczona", {"11","11"}, {"Seria rozbiorek zakonczona", "Przedmioty: 11/11"})
-check("^Jako kowal widzisz", {}, {"Magia", "Rozbiorka i obrobka niedostepne"})
+check("^Jako kowal widzisz, ze to przedmiot magiczny", {}, {"Magia", "Rozbiorka i obrobka niedostepne"})
+check("^Jako kowal widzisz, ze ten przedmiot", {}, {"Kowalstwo: Brak metalowych czesci do obrobki"})
 local series_prefix = [[^Rozbiorka bezpowrotnie zniszczy (.+?)\. Przewidywany metalowy odzysk lacznie:]]
 check(series_prefix, {"wiele toporow","8","1 srebrna","2 srebrne"}, {"~8 metalu"})
 check("^Konczysz rozbiorke", {"topora"}, {"Koniec rozbiorki"})

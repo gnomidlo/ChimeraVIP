@@ -1,24 +1,21 @@
--- ChimeraVIP / Equipment appraisal
--- Compact weapon appraisal; known duplicate lines are replaced by the card.
--- Incomplete and non-weapon appraisals recover buffered server text.
-
+-- ChimeraVIP / Equipment appraisal: replace recognised lines in place.
 chimera_vip = chimera_vip or {}
 chimera_overlay = chimera_overlay or chimera_vip
-
 local C = chimera_vip
 local U = C.util
-
 C.weapon_info = C.weapon_info or {}
 chimera_overlay.weapon_info = C.weapon_info
 local W = C.weapon_info
 
+-- Cancel timers from older versions on hot reload, recovering pending text.
+if type(W.reset_capture) == "function" then pcall(W.reset_capture, W) end
+if W.capture_timer then pcall(killTimer, W.capture_timer) end
+if W.summary_timer then pcall(killTimer, W.summary_timer) end
+W.capture, W.capture_timer, W.summary_timer = nil, nil, nil
+for _, name in ipairs({"hide_line","restore_lines","touch_capture","ensure_capture",
+    "reset_capture","finish_summary","schedule_summary","show_summary"}) do W[name] = nil end
 W.trigger_ids = W.trigger_ids or {}
 W.alias_ids = W.alias_ids or {}
-W.capture = nil
-W.capture_timer = W.capture_timer or nil
-W.capture_timeout = 4
-W.summary_timer = W.summary_timer or nil
-W.summary_delay = 0.35
 
 local colors = U.palette
 local trim = U.trim
@@ -53,6 +50,7 @@ local DURATION_RANGES = {
     ["bardzo dlugo"] = ">48h",
     ["dlugo"] = "24-48h",
     ["troche"] = "6-24h",
+    ["troszke"] = "6-24h",
     ["krotko"] = "1-6h",
     ["bardzo krotko"] = "<1h",
 }
@@ -86,7 +84,7 @@ local function format_weight(grams)
     if grams >= 1000 then
         local kg = grams / 1000
         if kg == math.floor(kg) then return tostring(math.floor(kg)) .. " kg" end
-        return string.format("%.1f kg", kg)
+        return string.format("%.3f", kg):gsub("0+$", ""):gsub("%.$", "") .. " kg"
     end
     return tostring(math.floor(grams)) .. " g"
 end
@@ -119,335 +117,233 @@ local function armor_damage_line(rows, key, label, color, P)
     return "\n    " .. color .. string.format("%-10s", label .. ":") .. table.concat(parts, P.text_muted .. " | ")
 end
 
--- Keep original lines until we know a weapon card can replace them.
--- This also protects partial appraisals and non-weapon reports from data loss.
-function W:hide_line()
-    local c = self.capture
-    if not c or c.kind == "armor" or type(matches[1]) ~= "string" then return end
-    if U.gag_line() then
-        c.hidden = c.hidden or {}
-        c.hidden[#c.hidden+1] = matches[1]
-    end
+
+-- Context is only used to disambiguate shared condition phrases and magic
+-- expiry lines. Nothing is buffered for later rendering; no timers are used.
+local function line_number()
+    if type(getLineNumber) ~= "function" then return nil end
+    local ok, n = pcall(getLineNumber)
+    return ok and tonumber(n) or nil
 end
 
-function W:restore_lines()
-    local c = self.capture
-    if not c or not c.hidden or #c.hidden == 0 then return end
-    local P = colors()
-    for _, line in ipairs(c.hidden) do hecho("\n" .. P.text .. line) end
-    hecho("\n")
-    c.hidden = nil
+local function near(marker, max_lines)
+    if not marker or os.time() - marker.time > 4 then return false end
+    local n = line_number()
+    return not n or not marker.line or (n >= marker.line and n - marker.line <= max_lines)
 end
 
-function W:touch_capture()
-    if self.capture_timer then pcall(killTimer, self.capture_timer) end
-    self.capture_timer = tempTimer(self.capture_timeout, function()
-        W.capture_timer = nil
-        W:reset_capture()
-    end)
+local function touch(c)
+    c.time, c.line = os.time(), line_number()
+    return c
 end
 
-function W:start(item_name)
-    if type(self.capture) == "table" and self.capture.complete then
-        self:finish_summary(self.capture)
-    else
-        self:reset_capture()
-    end
-    self.capture = {item_name=trim(item_name), armor={}, magic=false}
-    self:touch_capture()
+function W:context()
+    if near(self.context_state, 16) then return self.context_state end
+    self.context_state = nil
 end
 
-function W:ensure_capture()
-    if type(self.capture) ~= "table" then self.capture = {armor={}, magic=false} end
-    self:touch_capture()
-    return self.capture
+function W:start()
+    local kind = near(self.armor_hint, 4) and "armor" or nil
+    self.armor_hint = nil
+    self.context_state = touch({kind=kind, named=true})
+    return self.context_state
 end
 
-function W:reset_capture()
-    self:restore_lines()
-    self.capture = nil
-    if self.capture_timer then pcall(killTimer, self.capture_timer) end
-    self.capture_timer = nil
-    if self.summary_timer then pcall(killTimer, self.summary_timer) end
-    self.summary_timer = nil
+function W:ensure()
+    local c = self:context()
+    if not c then c = self:start(); c.named = false end
+    return touch(c)
 end
 
-function W:finish_summary(captured)
-    if type(captured) ~= "table" or self.capture ~= captured then return end
-    if self.summary_timer then pcall(killTimer, self.summary_timer) end
-    self.summary_timer = nil
-    if captured.kind == "weapon" and captured.balance and captured.effectiveness then
-        captured.hidden = nil
-    else
-        self:restore_lines()
-    end
-    self:show_summary()
-    self:reset_capture()
+local function field(P, label, value, color)
+    return P.text_muted .. label .. ": " .. (color or P.text) .. tostring(value)
 end
 
-function W:schedule_summary()
-    local captured = self.capture
-    if type(captured) ~= "table" then return end
-    captured.complete = true
-    if self.summary_timer then pcall(killTimer, self.summary_timer) end
-    self.summary_timer = tempTimer(self.summary_delay, function()
-        if W.capture == captured then W:finish_summary(captured) end
-    end)
+local function row(P, label, value, color)
+    return "  " .. field(P,label,value,color)
 end
 
-function W:on_condition(description, current, maximum)
-    local c = self:ensure_capture()
-    c.condition_text = trim(description)
+local function sep(P)
+    return P.text_muted .. "  |  "
+end
+
+local function condition(P, description, current, maximum)
+    local c = W:context()
+    if not c then return end
+    touch(c)
     local mapped = condition_level(description)
-    c.condition = tonumber(current) or (mapped and mapped.current)
-    c.condition_max = tonumber(maximum) or (mapped and mapped.maximum ~= true and mapped.maximum or nil)
-    c.condition_is_maximum = mapped and mapped.maximum == true or false
+    local n, max = tonumber(current), tonumber(maximum)
+    if mapped and not n then
+        if mapped.maximum == true then
+            if c.kind then
+                max = c.kind == "weapon" and 7 or 5
+                n = max
+            else
+                -- At this point the server may not yet have identified the
+                -- item as weapon or armor. Do not invent the scale.
+                return row(P,"Stan","znakomity (maks.)",P.lavender)
+            end
+        else n, max = mapped.current, mapped.maximum end
+    end
+    if n and max then
+        return row(P,"Stan",n .. "/" .. max,condition_color(n,max,P))
+    end
 end
 
-function W:on_physical(item_name, amount, unit, milliliters)
-    local c = self:ensure_capture()
-    c.item_name = trim(item_name)
-    local weight = tonumber(amount)
-    if unit == "kilogramow" then weight = weight and weight * 1000 or nil end
-    c.grams = weight
-    c.milliliters = tonumber(milliliters)
-end
-
-function W:on_value(text)
-    local c = self:ensure_capture()
-    c.value = parse_money(text)
-    c.value_raw = trim(text)
-end
-
-function W:on_duration(duration)
-    self:ensure_capture().duration = trim(duration)
-end
-
-function W:on_magic_expiry(text)
-    -- Ten komunikat wystepuje rowniez w 'efekty'; nie tworz nowej oceny
-    -- bez rozpoczetej karty przedmiotu.
-    local c=self.capture
-    if not c then return end
-    local magic=C.magia
-    c.magic_seconds=magic and magic.parse_duration(text) or nil
-    c.magic=true
-    if not c.complete then self:schedule_summary() end
-end
-
-function W:on_magic()
-    local c=self.capture
-    if not c then return end
-    c.magic=true
-    if c.complete then self:finish_summary(c)
-    else self:schedule_summary() end
-end
-
-function W:on_weapon_header(weapon_type, grip)
-    local c = self:ensure_capture()
-    c.weapon_type = trim(weapon_type)
-    c.grip = trim(grip)
-end
-
-function W:on_damage(damage)
-    self:ensure_capture().damage = trim(damage)
-end
-
-function W:on_weapon_scores(balance_text, balance, effectiveness_text, effectiveness)
-    local c = self:ensure_capture()
-    c.kind = "weapon"
-    c.balance_text = trim(balance_text)
-    c.balance = tonumber(balance)
-    c.effectiveness_text = trim(effectiveness_text)
-    c.effectiveness = tonumber(effectiveness)
-    self:schedule_summary()
-end
-
-function W:on_materials(damage, materials)
-    local c = self.capture
-    if not c then return end
-    -- The additional sentence may mention a different damage description.
-    c.material_damage = trim(damage)
-    c.materials = trim(materials)
-    if c.complete then self:schedule_summary() end
+local function money_text(raw, P)
+    local rest = normalize(raw):gsub("%d+%s+mithryl%a*", ""):gsub("%d+%s+zlot%a*", "")
+        :gsub("%d+%s+srebr%a*", ""):gsub("%d+%s+miedz%a*", "")
+        :gsub("monet%a*", ""):gsub("%f[%a]i%f[%A]", ""):gsub("[%s,]", "")
+    if rest ~= "" or not raw:match("%d") then return nil end
+    return colored_money(parse_money(raw), P)
 end
 
 function W:parse_armor(text)
     local rows = {}
     for chunk in tostring(text or ""):gmatch("[^,]+") do
-        local location, pierce, slash, blunt = trim(chunk):match("^(.-)%s+(%d+)/(%d+)/(%d+)$")
-        if location then
-            rows[#rows + 1] = {location=trim(location), pierce=tonumber(pierce), slash=tonumber(slash), blunt=tonumber(blunt)}
-        end
+        local loc, a,b,c = trim(chunk):match("^(.-)%s+(%d+)/(%d+)/(%d+)$")
+        if not loc or loc == "" then return nil end
+        rows[#rows+1] = {location=trim(loc),pierce=tonumber(a),slash=tonumber(b),blunt=tonumber(c)}
     end
+    if #rows == 0 then return nil end
     return rows
-end
-
-function W:on_armor(text)
-    local c = self:ensure_capture()
-    self:restore_lines()
-    c.kind = "armor"
-    c.armor = self:parse_armor(text)
-    self:schedule_summary()
-end
-
-function W:on_shield_parry_text(text)
-    local c = self:ensure_capture()
-    self:restore_lines()
-    c.kind = "armor"
-    c.shield_parry_text = trim(text)
-end
-
-function W:on_shield_parry(value)
-    local c = self:ensure_capture()
-    self:restore_lines()
-    c.kind = "armor"
-    c.shield_parry = tonumber(value)
-    self:schedule_summary()
-end
-
-function W:show_summary()
-    local c = self.capture
-    if type(c) ~= "table" then return end
-    local P = colors()
-    local title = trim(c.item_name)
-    if title == "" then title = "przedmiot" end
-    if c.condition_is_maximum and not c.condition_max then
-        c.condition_max = c.kind == "weapon" and 7 or 5
-        c.condition = c.condition_max
-    end
-
-    hecho("\n" .. P.separator .. "-------------------------------------------------------")
-    if c.magic then
-        hecho("\n" .. P.lavender .. "OCENA - " .. title .. "  |  MAGIA")
-    else
-        hecho("\n" .. P.lavender .. "OCENA" .. P.text_muted .. " - " .. P.text .. title)
-    end
-
-    local details = {}
-    if c.condition and c.condition_max then
-        details[#details + 1] = P.text_muted .. "stan: " .. condition_color(c.condition, c.condition_max, P)
-            .. tostring(c.condition) .. "/" .. tostring(c.condition_max)
-    elseif c.condition_text then
-        details[#details + 1] = P.text_muted .. "stan: " .. P.text .. c.condition_text
-    end
-    if c.value then details[#details + 1] = P.text_muted .. "wartosc: " .. colored_money(c.value, P) end
-    if #details > 0 then hecho("\n  " .. table.concat(details, P.text_muted .. "  |  ")) end
-
-    local physical = {}
-    if c.grams then physical[#physical + 1] = P.text_muted .. "waga: " .. P.text .. format_weight(c.grams) end
-    if c.milliliters then physical[#physical + 1] = P.text_muted .. "objetosc: " .. P.text .. tostring(c.milliliters) .. " ml" end
-    if c.duration then physical[#physical + 1] = P.text_muted .. "czas: " .. P.text .. duration_range(c.duration) end
-    if #physical > 0 then hecho("\n  " .. table.concat(physical, P.text_muted .. "  |  ")) end
-
-    if c.kind == "weapon" then
-        local weapon = {}
-        if c.weapon_type then weapon[#weapon + 1] = P.text_muted .. "typ: " .. P.text .. c.weapon_type end
-        if c.grip then weapon[#weapon + 1] = P.text_muted .. "chwyt: " .. P.text .. c.grip end
-        if c.damage then weapon[#weapon + 1] = P.text_muted .. "obrazenia: " .. P.text .. c.damage end
-        if #weapon > 0 then hecho("\n  " .. table.concat(weapon, P.text_muted .. "  |  ")) end
-        if c.materials then
-            hecho("\n  " .. P.text_muted .. "materialy: " .. P.text .. c.materials)
-            if c.material_damage and normalize(c.material_damage) ~= normalize(c.damage) then
-                hecho(P.text_muted .. "  |  obrazenia (opis): " .. P.text .. c.material_damage)
-            end
-        end
-        if c.balance and c.effectiveness then
-            hecho("\n  " .. P.text_muted .. "WYW: " .. P.blue .. tostring(c.balance)
-                .. P.text_muted .. "  |  SKUT: " .. P.mint .. tostring(c.effectiveness)
-                .. P.text_muted .. "  |  SUMA: " .. P.lavender .. tostring(c.balance + c.effectiveness))
-        end
-    elseif c.kind == "armor" then
-        if #(c.armor or {}) == 0 then
-            hecho("\n  " .. P.text_muted .. "KP: brak rozpoznanych danych")
-        else
-            hecho("\n  " .. P.text_muted .. "KP:")
-            hecho(armor_damage_line(c.armor, "pierce", "KLUTE", P.blue, P))
-            hecho(armor_damage_line(c.armor, "slash", "CIETE", P.mint, P))
-            hecho(armor_damage_line(c.armor, "blunt", "OBUCHOWE", P.peach, P))
-        end
-        if c.shield_parry or c.shield_parry_text then
-            hecho("\n  " .. P.text_muted .. "PAROWANIE:")
-            if c.shield_parry then
-                hecho("\n    " .. P.blue .. string.format("%-10s", "WKLAD:") .. P.text .. tostring(c.shield_parry))
-            end
-            if c.shield_parry_text then
-                hecho("\n    " .. P.mint .. string.format("%-10s", "OCENA:") .. P.text .. c.shield_parry_text)
-            end
-        end
-    end
-
-    -- MAGIA jest juz w naglowku OCENA; nie powtarzamy "magia: zakleta".
-    if c.magic_seconds then
-        hecho("\n  "..P.text_muted.."trwalosc: "..(C.magia and C.magia:color(c.magic_seconds) or P.mint)
-            ..(C.magia and C.magia.format(c.magic_seconds) or tostring(c.magic_seconds).."s"))
-    end
-    hecho("\n" .. P.separator .. "-------------------------------------------------------\n")
 end
 
 function W:show_help()
     local P = colors()
-    hecho("\n\n" .. P.lavender .. "SPRZET - OCENA"
-        .. "\n" .. P.text_muted .. "Rozpoznane linie oceny broni zastepuje zwiezla karta; niepelne i inne oceny zachowuja tekst."
-        .. "\n" .. P.text_muted .. "Przedmioty magiczne maja wyrozniony naglowek OCENA - nazwa | MAGIA."
-        .. "\n" .. P.text_muted .. "Stan opisowy: skala 1-5 dla tarcz i pozostalego sprzetu, 1-7 dla broni."
-        .. "\n" .. P.text_muted .. "Czas sluzenia jest mapowany na przyblizony zakres godzin."
-        .. "\n" .. P.text_muted .. "KP jest rozbite na klute, ciete i obuchowe, aby latwo porownac ochrone lokacji."
-        .. "\n" .. P.text_muted .. "Dla tarcz karta pokazuje opis oraz efektywny wklad do parowania dla aktualnej postaci."
-        .. "\n" .. P.text_muted .. "Dla broni SUMA = WYW + SKUT; nie zakladamy obecnie zadnej maksymalnej skali."
-        .. "\n\n" .. P.mint .. "/bron pomoc" .. P.text_muted .. "  ta pomoc\n")
+    hecho("\n" .. P.lavender .. "SPRZET - OCENA"
+        .. "\n" .. P.text_muted .. "Rozpoznane linie broni i pancerza sa zastepowane w miejscu, bez dodatkowej karty."
+        .. "\n" .. P.text_muted .. "Stan: 1-5 dla pancerza, 1-7 dla broni; jesli rodzaj nie jest jeszcze znany, maks. bez zgadywania skali."
+        .. "\n" .. P.text_muted .. "KP: klute / ciete / obuchowe; SUMA = WYW + SKUT."
+        .. "\n" .. P.mint .. "/bron pomoc" .. P.text_muted .. "  ta pomoc\n")
 end
 
 function W:install()
     U.clear_triggers(self)
     U.clear_aliases(self)
-    self:reset_capture()
+    self.context_state, self.armor_hint = nil, nil
 
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Oceniasz starannie (.+)\.\s*$]], function() W:start(matches[2]); W:hide_line() end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze jest (.+?)\.\s*\[(\d+)/(\d+)\]\s*$]], function() if W.capture then W:on_condition(matches[2], matches[3], matches[4]); W:hide_line() end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze jest (w (?:znakomitym|dobrym|kiepskim|oplakanym|zlym|bardzo zlym) stanie|lekko podniszczon(?:y|a|e)|gotow(?:y|a|e) sie rozpasc w kazdej chwili)\.\s*$]], function() if W.capture then W:on_condition(matches[2]); W:hide_line() end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze liczne walki wyryly na (?:nim|niej) swoje pietno\.\s*$]], function() if W.capture then W:on_condition("liczne walki wyryly swoje pietno"); W:hide_line() end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze (wymag(?:a|aja) natychmiastowej konserwacji|moze peknac w kazdej chwili)(?: i moze peknac w kazdej chwili)?\.\s*$]], function() if W.capture then W:on_condition(matches[2]); W:hide_line() end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Oceniasz, ze (.+?) wazy (\d+) (gramow|kilogramow), zas (?:jego|jej|ich) objetosc wynosi (\d+) mililitrow\.\s*$]], function() W:on_physical(matches[2], matches[3], matches[4], matches[5]); W:hide_line() end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wydaje ci sie, ze jest wart(?:a|e)? (.+?)\.\s*$]], function()
-        if not W.capture then return end
-        W:on_value(matches[2])
-        local remainder = normalize(matches[2]):gsub("%d+%s+mithryl%a*", ""):gsub("%d+%s+zlot%a*", "")
-            :gsub("%d+%s+srebr%a*", ""):gsub("%d+%s+miedz%a*", "")
-            :gsub("monet%a*", ""):gsub("%f[%a]i%f[%A]", ""):gsub("[%s,]", "")
-        if remainder == "" then W:hide_line() end
-    end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze mogl(?:by|aby|oby) ci jeszcze (.+?) sluzyc\.\s*$]], function() if W.capture then W:on_duration(matches[2]); W:hide_line() end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wydaje ci sie, ze ta bron bedzie ci jeszcze (.+?) sluzyc\.\s*$]], function()
-        if W.capture then W:on_duration(matches[2]); W:hide_line() end
-    end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Rozsypie sie w pyl za okolo (.+)\.\s*$]], function()
-        W:on_magic_expiry(matches[2])
-        if W.capture and W.capture.magic_seconds then W:hide_line() end
-    end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Sadzac po .*zostala zakleta jakas magia\.\s*$]], function() if W.capture then W:hide_line(); W:on_magic() end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Typ broni:\s*(.+?)\s+Chwyt:\s*(.+?)\s*$]], function() W:on_weapon_header(matches[2], matches[3]); W:hide_line() end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Obrazenia:\s*(.+?)\s*$]], function() W:on_damage(matches[2]); W:hide_line() end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wywazenie:\s*(.*?)\s*\[(\d+)\]\s+Skutecznosc:\s*(.*?)\s*\[(\d+)\]\s*$]], function() W:on_weapon_scores(matches[2], matches[3], matches[4], matches[5]); W:hide_line() end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Ta bronia mozna zadawac obrazenia (.+?), do jej wykonania uzyto takze (.+?)\.\s*$]], function()
-        if W.capture and (W.capture.kind == "weapon" or W.capture.weapon_type) then
-            W:on_materials(matches[2], matches[3]); W:hide_line()
-        end
-    end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Klasa pancerza \(klute/ciete/obuchowe\):\s*(.+?)\.\s*$]], function() W:on_armor(matches[2]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^.*Ponadto paruje ciosy (.+?)\.\s*$]], function() W:on_shield_parry_text(matches[2]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Efektywny wklad tarczy do parowania dla ciebie:\s*(\d+)\.\s*$]], function() W:on_shield_parry(matches[2]) end)
+    local function add(pattern, renderer)
+        self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(pattern, function()
+            local text = renderer(colors(), unpack(matches,2))
+            if type(text) == "string" and text ~= "" then U.replace_color_line(text) end
+        end)
+    end
 
-    self.alias_ids[#self.alias_ids + 1] = tempAlias([[^/bron (?:pomoc|help)$]], function() W:show_help() end)
+    add([[^Oceniasz starannie (.+)\.\s*$]], function(P,item)
+        W:start()
+        return P.lavender .. "OCENA" .. P.text_muted .. " - " .. P.text .. trim(item)
+    end)
+    add([[^Wyglada na to, ze jest (.+?)\.\s*\[(\d+)/(\d+)\]\s*$]],condition)
+    add([[^Wyglada na to, ze jest (w (?:znakomitym|dobrym|kiepskim|oplakanym|zlym|bardzo zlym) stanie|lekko podniszczon(?:y|a|e)|gotow(?:y|a|e) sie rozpasc w kazdej chwili)\.\s*$]],condition)
+    add([[^Wyglada na to, ze liczne walki wyryly na (?:nim|niej) swoje pietno\.\s*$]],
+        function(P) return condition(P,"liczne walki wyryly swoje pietno") end)
+    add([[^Wyglada na to, ze (wymag(?:a|aja) natychmiastowej konserwacji|moze peknac w kazdej chwili)(?: i moze peknac w kazdej chwili)?\.\s*$]],condition)
+
+    add([[^Oceniasz, ze (.+?) wazy (\d+) (gramow|kilogramow), zas (?:jego|jej|ich) objetosc wynosi (\d+) mililitrow\.\s*$]],
+        function(P,item,amount,unit,ml)
+            local c = W:context()
+            if not c or c.physical_seen then
+                c = W:start()
+                c.named = false
+            end
+            touch(c)
+            c.physical_seen = true
+            local grams = tonumber(amount) * (unit == "kilogramow" and 1000 or 1)
+            local prefix = ""
+            if not c.named then
+                prefix = P.lavender .. "OCENA" .. P.text_muted .. " - " .. P.text .. item .. "\n"
+                c.named = true
+            end
+            return prefix .. row(P,"Waga",format_weight(grams)) .. sep(P) .. field(P,"Objetosc",ml .. " ml")
+        end)
+
+    add([[^Wydaje ci sie, ze jest wart(?:a|e)? (.+?)\.\s*$]],function(P,raw)
+        local c = W:context()
+        if not c then return end
+        touch(c)
+        local value = money_text(raw,P)
+        if value then return row(P,"Wartosc",value) end
+    end)
+
+    local function life(P,raw)
+        local c = W:context()
+        if not c then return end
+        touch(c)
+        return row(P,"Czas",duration_range(raw),P.peach)
+    end
+    add([[^Wyglada na to, ze mogl(?:by|aby|oby) ci jeszcze (.+?) sluzyc\.\s*$]],life)
+    add([[^Wydaje ci sie, ze ta bron bedzie ci jeszcze (.+?) sluzyc\.\s*$]],life)
+
+    add([[^Rozsypie sie w pyl za okolo (.+)\.\s*$]],function(P,raw)
+        local c = W:context()
+        if not c or not c.named then return end
+        touch(c)
+        local magic = C.magia
+        local seconds = magic and magic.parse_duration(raw)
+        local value = seconds and magic.format(seconds) or raw
+        local color = seconds and magic:color(seconds) or P.lavender
+        return row(P,"Trwalosc magii",value,color)
+    end)
+
+    add([[^Sadzac po .*zostala zakleta jakas magia\.\s*$]],function(P)
+        local c = W:context()
+        if not c then return end
+        touch(c)
+        return row(P,"Magia","zakleta",P.lavender)
+    end)
+
+    add([[^Typ broni:\s*(.+?)\s+Chwyt:\s*(.+?)\s*$]],function(P,kind,grip)
+        local c = W:ensure(); c.kind = "weapon"; W.armor_hint = nil
+        return row(P,"Typ",kind) .. sep(P) .. field(P,"Chwyt",grip)
+    end)
+    add([[^Obrazenia:\s*(.+?)\s*$]],function(P,damage)
+        local c = W:context()
+        if not c or c.kind ~= "weapon" then return end
+        touch(c); c.damage = normalize(damage)
+        return row(P,"Obrazenia",damage)
+    end)
+    add([[^Wywazenie:\s*(.*?)\s*\[(\d+)\]\s+Skutecznosc:\s*(.*?)\s*\[(\d+)\]\s*$]],function(P,bt,b,et,e)
+        local c = W:ensure(); c.kind = "weapon"; W.armor_hint = nil
+        return row(P,"WYW",b,P.blue) .. sep(P) .. field(P,"SKUT",e,P.mint)
+            .. sep(P) .. field(P,"SUMA",tonumber(b)+tonumber(e),P.lavender)
+    end)
+    add([[^Ta bronia mozna zadawac obrazenia (.+?), do jej wykonania uzyto takze (.+?)\.\s*$]],function(P,damage,materials)
+        local c = W:context()
+        if not c or c.kind ~= "weapon" then return end
+        touch(c)
+        local result = row(P,"Materialy",materials)
+        if c.damage ~= normalize(damage) then result = result .. sep(P) .. field(P,"Obrazenia",damage) end
+        return result
+    end)
+
+    add([[^Klasa pancerza \(klute/ciete/obuchowe\):\s*(.+?)\.\s*$]],function(P,raw)
+        local rows = W:parse_armor(raw)
+        if not rows then return end
+        local c = W:ensure(); c.kind = "armor"
+        W.armor_hint = touch({})
+        return P.text_muted .. "  KP:"
+            .. armor_damage_line(rows,"pierce","KLUTE",P.blue,P)
+            .. armor_damage_line(rows,"slash","CIETE",P.mint,P)
+            .. armor_damage_line(rows,"blunt","OBUCHOWE",P.peach,P)
+    end)
+    add([[^(.*?)Ponadto paruje ciosy (.+?)\.\s*$]],function(P,prefix,description)
+        local c = W:ensure(); c.kind = "armor"; W.armor_hint = touch({})
+        local lead = trim(prefix)
+        return (lead ~= "" and P.text .. lead .. "\n" or "") .. row(P,"Parowanie",description,P.mint)
+    end)
+    add([[^Efektywny wklad tarczy do parowania dla ciebie:\s*(\d+)\.\s*$]],function(P,n)
+        local c = W:ensure(); c.kind = "armor"
+        return row(P,"Parowanie (wklad)",n,P.blue)
+    end)
+    self.alias_ids[#self.alias_ids+1] = tempAlias([[^/bron (?:pomoc|help)$]],function() W:show_help() end)
 end
 
 if C.help and type(C.help.register) == "function" then
     C.help:register("weapon", {
         title="SPRZET - OCENA",
-        description={
-            "Rozpoznane linie oceny broni zastepuje karta; niepelne oceny zachowuja tekst.",
-            "Dopisuje zwiezle podsumowanie danych dla broni i pancerza.",
-        },
-        commands={{"/bron pomoc", "ta pomoc"}},
+        description={"Zastepuje rozpoznane linie broni i pancerza w miejscu. Nieznany tekst pozostaje widoczny."},
+        commands={{"/bron pomoc","ta pomoc"}},
     })
 end
 

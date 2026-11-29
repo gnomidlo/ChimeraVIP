@@ -110,6 +110,17 @@ function U.decho_tag(value)
     return string.format("<%d,%d,%d>", r, g, b)
 end
 
+-- Replace in place, preserving the existing server line break.
+-- If the API is unavailable, leave the original line visible.
+function U.replace_color_line(text)
+    if type(text) ~= "string" or text == "" then return false end
+    if type(hreplaceLine) ~= "function" then return false end
+    local ok, result = pcall(hreplaceLine, text)
+    if type(deselect) == "function" then pcall(deselect) end
+    if type(resetFormat) == "function" then pcall(resetFormat) end
+    return ok and result ~= false
+end
+
 function U.gag_line()
     if type(deleteLine) == "function" then
         local ok = pcall(deleteLine)
