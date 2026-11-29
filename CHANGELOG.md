@@ -1,3 +1,7 @@
+## 0.207
+
+- Bestiariusz: priorytet nad oficjalnymi podpisami NPC, osobne przelaczniki pogrubienia i dopiskow.
+
 ## 0.206
 
 - Kowalstwo: zakonczenie serii, licznik przedmiotow, suma faktycznego odzysku i komunikatow wprawienia dla kompletnie obserwowanej serii. Oplata pozostaje planowana, nie potwierdzona.

@@ -7,6 +7,7 @@ local B=C.chimera5
 local home=getMudletHomeDir()
 local root=C.root_dir or (home.."/ChimeraVIP")
 local plugins={
+    {name="chimeravip_npc_priority",marker="ChimeraVIP NPC priority",files={"init.lua"}},
     {name="chimera_vip_bridge",marker="ChimeraVIP v5 bridge",files={"init.lua"}},
     {name="chimeravip_ui",marker="ChimeraVIP 5:",files={
         "theme.lua","actions.lua","conditions.lua","footer.lua","layout.lua","init.lua"}},
