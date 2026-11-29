@@ -1,6 +1,6 @@
 -- ChimeraVIP / Equipment appraisal
--- Parser nowego formatu "oceniasz starannie". Nie gaguje odpowiedzi MUD-a:
--- zbiera twarde dane i dopisuje male podsumowanie na koncu oceny.
+-- Compact weapon appraisal; known duplicate lines are replaced by the card.
+-- Incomplete and non-weapon appraisals recover buffered server text.
 
 chimera_vip = chimera_vip or {}
 chimera_overlay = chimera_overlay or chimera_vip
@@ -119,11 +119,31 @@ local function armor_damage_line(rows, key, label, color, P)
     return "\n    " .. color .. string.format("%-10s", label .. ":") .. table.concat(parts, P.text_muted .. " | ")
 end
 
+-- Keep original lines until we know a weapon card can replace them.
+-- This also protects partial appraisals and non-weapon reports from data loss.
+function W:hide_line()
+    local c = self.capture
+    if not c or c.kind == "armor" or type(matches[1]) ~= "string" then return end
+    if U.gag_line() then
+        c.hidden = c.hidden or {}
+        c.hidden[#c.hidden+1] = matches[1]
+    end
+end
+
+function W:restore_lines()
+    local c = self.capture
+    if not c or not c.hidden or #c.hidden == 0 then return end
+    local P = colors()
+    for _, line in ipairs(c.hidden) do hecho("\n" .. P.text .. line) end
+    hecho("\n")
+    c.hidden = nil
+end
+
 function W:touch_capture()
     if self.capture_timer then pcall(killTimer, self.capture_timer) end
     self.capture_timer = tempTimer(self.capture_timeout, function()
-        W.capture = nil
         W.capture_timer = nil
+        W:reset_capture()
     end)
 end
 
@@ -144,6 +164,7 @@ function W:ensure_capture()
 end
 
 function W:reset_capture()
+    self:restore_lines()
     self.capture = nil
     if self.capture_timer then pcall(killTimer, self.capture_timer) end
     self.capture_timer = nil
@@ -155,6 +176,11 @@ function W:finish_summary(captured)
     if type(captured) ~= "table" or self.capture ~= captured then return end
     if self.summary_timer then pcall(killTimer, self.summary_timer) end
     self.summary_timer = nil
+    if captured.kind == "weapon" and captured.balance and captured.effectiveness then
+        captured.hidden = nil
+    else
+        self:restore_lines()
+    end
     self:show_summary()
     self:reset_capture()
 end
@@ -236,6 +262,15 @@ function W:on_weapon_scores(balance_text, balance, effectiveness_text, effective
     self:schedule_summary()
 end
 
+function W:on_materials(damage, materials)
+    local c = self.capture
+    if not c then return end
+    -- The additional sentence may mention a different damage description.
+    c.material_damage = trim(damage)
+    c.materials = trim(materials)
+    if c.complete then self:schedule_summary() end
+end
+
 function W:parse_armor(text)
     local rows = {}
     for chunk in tostring(text or ""):gmatch("[^,]+") do
@@ -249,6 +284,7 @@ end
 
 function W:on_armor(text)
     local c = self:ensure_capture()
+    self:restore_lines()
     c.kind = "armor"
     c.armor = self:parse_armor(text)
     self:schedule_summary()
@@ -256,12 +292,14 @@ end
 
 function W:on_shield_parry_text(text)
     local c = self:ensure_capture()
+    self:restore_lines()
     c.kind = "armor"
     c.shield_parry_text = trim(text)
 end
 
 function W:on_shield_parry(value)
     local c = self:ensure_capture()
+    self:restore_lines()
     c.kind = "armor"
     c.shield_parry = tonumber(value)
     self:schedule_summary()
@@ -307,6 +345,12 @@ function W:show_summary()
         if c.grip then weapon[#weapon + 1] = P.text_muted .. "chwyt: " .. P.text .. c.grip end
         if c.damage then weapon[#weapon + 1] = P.text_muted .. "obrazenia: " .. P.text .. c.damage end
         if #weapon > 0 then hecho("\n  " .. table.concat(weapon, P.text_muted .. "  |  ")) end
+        if c.materials then
+            hecho("\n  " .. P.text_muted .. "materialy: " .. P.text .. c.materials)
+            if c.material_damage and normalize(c.material_damage) ~= normalize(c.damage) then
+                hecho(P.text_muted .. "  |  obrazenia (opis): " .. P.text .. c.material_damage)
+            end
+        end
         if c.balance and c.effectiveness then
             hecho("\n  " .. P.text_muted .. "WYW: " .. P.blue .. tostring(c.balance)
                 .. P.text_muted .. "  |  SKUT: " .. P.mint .. tostring(c.effectiveness)
@@ -343,7 +387,7 @@ end
 function W:show_help()
     local P = colors()
     hecho("\n\n" .. P.lavender .. "SPRZET - OCENA"
-        .. "\n" .. P.text_muted .. "Parser oceny sprzetu nie ukrywa ani nie przebudowuje odpowiedzi MUD-a."
+        .. "\n" .. P.text_muted .. "Rozpoznane linie oceny broni zastepuje zwiezla karta; niepelne i inne oceny zachowuja tekst."
         .. "\n" .. P.text_muted .. "Przedmioty magiczne maja wyrozniony naglowek OCENA - nazwa | MAGIA."
         .. "\n" .. P.text_muted .. "Stan opisowy: skala 1-5 dla tarcz i pozostalego sprzetu, 1-7 dla broni."
         .. "\n" .. P.text_muted .. "Czas sluzenia jest mapowany na przyblizony zakres godzin."
@@ -358,19 +402,37 @@ function W:install()
     U.clear_aliases(self)
     self:reset_capture()
 
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Oceniasz starannie (.+)\.\s*$]], function() W:start(matches[2]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze jest (.+?)\.\s*\[(\d+)/(\d+)\]\s*$]], function() if W.capture then W:on_condition(matches[2], matches[3], matches[4]) end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze jest (w (?:znakomitym|dobrym|kiepskim|oplakanym|zlym|bardzo zlym) stanie|lekko podniszczon(?:y|a|e)|gotow(?:y|a|e) sie rozpasc w kazdej chwili)\.\s*$]], function() if W.capture then W:on_condition(matches[2]) end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze liczne walki wyryly na (?:nim|niej) swoje pietno\.\s*$]], function() if W.capture then W:on_condition("liczne walki wyryly swoje pietno") end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze (wymag(?:a|aja) natychmiastowej konserwacji|moze peknac w kazdej chwili)(?: i moze peknac w kazdej chwili)?\.\s*$]], function() if W.capture then W:on_condition(matches[2]) end end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Oceniasz, ze (.+?) wazy (\d+) (gramow|kilogramow), zas (?:jego|jej|ich) objetosc wynosi (\d+) mililitrow\.\s*$]], function() W:on_physical(matches[2], matches[3], matches[4], matches[5]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wydaje ci sie, ze jest wart(?:a|e)? (.+?)\.\s*$]], function() W:on_value(matches[2]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze mogl(?:by|aby|oby) ci jeszcze (.+?) sluzyc\.\s*$]], function() W:on_duration(matches[2]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Rozsypie sie w pyl za okolo (.+)\.\s*$]], function() W:on_magic_expiry(matches[2]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Sadzac po .*zostala zakleta jakas magia\.\s*$]], function() W:on_magic() end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Typ broni:\s*(.+?)\s+Chwyt:\s*(.+?)\s*$]], function() W:on_weapon_header(matches[2], matches[3]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Obrazenia:\s*(.+?)\s*$]], function() W:on_damage(matches[2]) end)
-    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wywazenie:\s*(.*?)\s*\[(\d+)\]\s+Skutecznosc:\s*(.*?)\s*\[(\d+)\]\s*$]], function() W:on_weapon_scores(matches[2], matches[3], matches[4], matches[5]) end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Oceniasz starannie (.+)\.\s*$]], function() W:start(matches[2]); W:hide_line() end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze jest (.+?)\.\s*\[(\d+)/(\d+)\]\s*$]], function() if W.capture then W:on_condition(matches[2], matches[3], matches[4]); W:hide_line() end end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze jest (w (?:znakomitym|dobrym|kiepskim|oplakanym|zlym|bardzo zlym) stanie|lekko podniszczon(?:y|a|e)|gotow(?:y|a|e) sie rozpasc w kazdej chwili)\.\s*$]], function() if W.capture then W:on_condition(matches[2]); W:hide_line() end end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze liczne walki wyryly na (?:nim|niej) swoje pietno\.\s*$]], function() if W.capture then W:on_condition("liczne walki wyryly swoje pietno"); W:hide_line() end end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze (wymag(?:a|aja) natychmiastowej konserwacji|moze peknac w kazdej chwili)(?: i moze peknac w kazdej chwili)?\.\s*$]], function() if W.capture then W:on_condition(matches[2]); W:hide_line() end end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Oceniasz, ze (.+?) wazy (\d+) (gramow|kilogramow), zas (?:jego|jej|ich) objetosc wynosi (\d+) mililitrow\.\s*$]], function() W:on_physical(matches[2], matches[3], matches[4], matches[5]); W:hide_line() end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wydaje ci sie, ze jest wart(?:a|e)? (.+?)\.\s*$]], function()
+        if not W.capture then return end
+        W:on_value(matches[2])
+        local remainder = normalize(matches[2]):gsub("%d+%s+mithryl%a*", ""):gsub("%d+%s+zlot%a*", "")
+            :gsub("%d+%s+srebr%a*", ""):gsub("%d+%s+miedz%a*", "")
+            :gsub("monet%a*", ""):gsub("%f[%a]i%f[%A]", ""):gsub("[%s,]", "")
+        if remainder == "" then W:hide_line() end
+    end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wyglada na to, ze mogl(?:by|aby|oby) ci jeszcze (.+?) sluzyc\.\s*$]], function() if W.capture then W:on_duration(matches[2]); W:hide_line() end end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wydaje ci sie, ze ta bron bedzie ci jeszcze (.+?) sluzyc\.\s*$]], function()
+        if W.capture then W:on_duration(matches[2]); W:hide_line() end
+    end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Rozsypie sie w pyl za okolo (.+)\.\s*$]], function()
+        W:on_magic_expiry(matches[2])
+        if W.capture and W.capture.magic_seconds then W:hide_line() end
+    end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Sadzac po .*zostala zakleta jakas magia\.\s*$]], function() if W.capture then W:hide_line(); W:on_magic() end end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Typ broni:\s*(.+?)\s+Chwyt:\s*(.+?)\s*$]], function() W:on_weapon_header(matches[2], matches[3]); W:hide_line() end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Obrazenia:\s*(.+?)\s*$]], function() W:on_damage(matches[2]); W:hide_line() end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Wywazenie:\s*(.*?)\s*\[(\d+)\]\s+Skutecznosc:\s*(.*?)\s*\[(\d+)\]\s*$]], function() W:on_weapon_scores(matches[2], matches[3], matches[4], matches[5]); W:hide_line() end)
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Ta bronia mozna zadawac obrazenia (.+?), do jej wykonania uzyto takze (.+?)\.\s*$]], function()
+        if W.capture and (W.capture.kind == "weapon" or W.capture.weapon_type) then
+            W:on_materials(matches[2], matches[3]); W:hide_line()
+        end
+    end)
     self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Klasa pancerza \(klute/ciete/obuchowe\):\s*(.+?)\.\s*$]], function() W:on_armor(matches[2]) end)
     self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^.*Ponadto paruje ciosy (.+?)\.\s*$]], function() W:on_shield_parry_text(matches[2]) end)
     self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger([[^Efektywny wklad tarczy do parowania dla ciebie:\s*(\d+)\.\s*$]], function() W:on_shield_parry(matches[2]) end)
@@ -382,7 +444,7 @@ if C.help and type(C.help.register) == "function" then
     C.help:register("weapon", {
         title="SPRZET - OCENA",
         description={
-            "Podsluchuje nowy format 'oceniasz starannie' bez gagowania oryginalnej odpowiedzi.",
+            "Rozpoznane linie oceny broni zastepuje karta; niepelne oceny zachowuja tekst.",
             "Dopisuje zwiezle podsumowanie danych dla broni i pancerza.",
         },
         commands={{"/bron pomoc", "ta pomoc"}},

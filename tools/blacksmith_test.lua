@@ -66,5 +66,22 @@ for _, t in ipairs(triggers) do
         assert(t.pattern:find("kawalkow",1,true),t.pattern)
     end
 end
+check("^Seria rozbiorek zakonczona", {"11","11"}, {"Seria rozbiorek zakonczona", "Przedmioty: 11/11"})
+check("^Jako kowal widzisz", {}, {"Magia", "Rozbiorka i obrobka niedostepne"})
+local series_prefix = [[^Rozbiorka bezpowrotnie zniszczy (.+?)\. Przewidywany metalowy odzysk lacznie:]]
+check(series_prefix, {"wiele toporow","8","1 srebrna","2 srebrne"}, {"~8 metalu"})
+check("^Konczysz rozbiorke", {"topora"}, {"Koniec rozbiorki"})
+check("^Uzyskany metalowy odzysk", {"4"}, {"+4 metalu"})
+check("^Czujesz, ze twoje kowalskie", {}, {"↑ Kowalskie wprawienie"})
+check("^Bierzesz sie za kolejny", {"topor","2","2"}, {"[2/2]"})
+check("^Konczysz rozbiorke", {"topora"}, {"Koniec rozbiorki"})
+check("^Uzyskany metalowy odzysk", {"6"}, {"+6 metalu"})
+check("^Seria rozbiorek zakonczona", {"2","2"}, {"Przedmioty: 2/2", "Odzysk: +10 metalu", "Przewidywano: 8", "↑ 1 razy", "Plan kosztu serii: 2s"})
+assert(B.series == nil)
+check(series_prefix, {"wiele toporow","8","1 srebrna","2 srebrne"}, {"~8 metalu"})
+check("^Konczysz rozbiorke", {"topora"}, {"Koniec rozbiorki"})
+check("^Seria rozbiorek zakonczona", {"2","2"}, {"Przedmioty: 2/2"})
+assert(not table.concat(output):find("Odzysk",1,true), "incomplete series must not claim a total")
+assert(B.series == nil)
 assert(B.capture == nil and B.timer == nil)
 print("Blacksmith compact display tests: PASS")

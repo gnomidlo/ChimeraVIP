@@ -1,3 +1,9 @@
+## 0.206
+
+- Kowalstwo: zakonczenie serii, licznik przedmiotow, suma faktycznego odzysku i komunikatow wprawienia dla kompletnie obserwowanej serii. Oplata pozostaje planowana, nie potwierdzona.
+- Kowalstwo: pastelowa informacja o niedostepnej rozbiorce i obrobce przedmiotu magicznego.
+- Ocena broni: rozpoznane powtorzenia zastepowane karta, materialy zachowane; niepelne i niebedace bronia oceny odzyskuja tekst serwera.
+
 ## 0.205
 
 - Kowalstwo: zastepowane komunikaty zaczynaja sie w nowym wierszu, zamiast doklejac sie do poprzedniego opisu lub kolejnej informacji.
