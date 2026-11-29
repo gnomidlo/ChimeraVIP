@@ -28,6 +28,8 @@ local function check(prefix, captures, expected)
     for _, value in ipairs(expected) do
         assert(rendered:find(value,1,true), value .. ": " .. rendered)
     end
+    assert(rendered:sub(1,1) == "\n", "replacement must start on a new line")
+    assert(rendered:sub(-1) == "\n", "replacement must end on a new line")
     assert(not rendered:find("KOWAL -",1,true))
 end
 
@@ -54,6 +56,7 @@ check([[^Rozbiorka bezpowrotnie zniszczy (.+?)\. Przewidywany metalowy odzysk la
 check([[^Rozbiorka bezpowrotnie zniszczy (.+?)\. Przewidywany metalowy odzysk:]],
     {"topor","1","nieznana oplata"}, {"nieznana oplata"})
 check("^Konczysz rozbiorke", {"kamiennego ciezkiego topora"}, {"Koniec rozbiorki: kamiennego ciezkiego topora"})
+check([[^Praca nad (?:nim|nia|nimi)]], {}, {"Nauka: Mozliwy wzrost wprawienia"})
 check("^Uzyskany metalowy odzysk", {"4"}, {"Odzysk: +4 metalu"})
 check("^Czujesz, ze twoje kowalskie", {}, {"↑ Kowalskie wprawienie"})
 check("^Bierzesz sie za kolejny", {"kamienny ciezki topor","2","10"}, {"[2/10] kamienny ciezki topor"})

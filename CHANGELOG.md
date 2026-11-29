@@ -1,3 +1,8 @@
+## 0.205
+
+- Kowalstwo: zastepowane komunikaty zaczynaja sie w nowym wierszu, zamiast doklejac sie do poprzedniego opisu lub kolejnej informacji.
+- Mozliwosc nauki na przedmiocie: zwiezly lawendowy komunikat, bez sugerowania faktycznego przyrostu wprawienia.
+
 ## 0.204
 
 - Kowalstwo: bezposrednie pastelowe komunikaty oceny, wzmocnienia, potwierdzenia rozbiorki, odzysku, wprawienia i postepu serii. Bez duplikowania karty i bez zmiany polecen gry.

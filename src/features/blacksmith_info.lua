@@ -56,7 +56,9 @@ local function rewrite(renderer)
     local text = renderer(P, unpack(matches, 2))
     if type(text) ~= "string" or text == "" then return end
     if U.gag_line() then
-        hecho(text .. "\n")
+        -- deleteLine() can leave the cursor at the end of the previous line.
+        -- Start on a new line as well as ending on one, including consecutive replacements.
+        hecho("\n" .. text .. "\n")
         if type(resetFormat) == "function" then resetFormat() end
     end
 end
@@ -148,6 +150,9 @@ function B:install()
 
     add([[^Konczysz rozbiorke (.+?) i zbierasz metal nadajacy sie do dalszej pracy\.\s*$]],
         function(P, item) return row("Koniec rozbiorki",item,P.text,P) end)
+
+    add([[^Praca nad (?:nim|nia|nimi) moze cie jeszcze czegos nauczyc\.\s*$]],
+        function(P) return row("Nauka", "Mozliwy wzrost wprawienia", P.lavender, P) end)
 
     add([[^Uzyskany metalowy odzysk: (\d+) ]] .. pieces .. [[ metalu\.\s*$]],
         function(P, n) return row("Odzysk","+" .. n .. " metalu",P.mint,P) end)
