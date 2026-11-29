@@ -68,6 +68,7 @@ return {
         "Usuniecie Defense Tracker i wlasnej bazy postaci",
     },
     files = {
+        "plugins/chimeravip_npc_priority/init.lua",
         "src/features/bestiary.lua",
         "src/features/retainer_wages.lua",
         "src/features/friends.lua",
@@ -120,7 +121,8 @@ return {
         "src/ui/module_controls.lua"
     },
     file_meta = {
-        ["src/features/bestiary.lua"] = {hash="9f0e5736e128d0fc2fe6aa7a10683f0574bf212a", size=20906},
+        ["plugins/chimeravip_npc_priority/init.lua"] = {hash="2fe3396881c5b3dc7155eac6b05d87621f231b75", size=1109},
+        ["src/features/bestiary.lua"] = {hash="b55fd13436886cec5e1a44baa0c671b246655402", size=24780},
         ["src/features/formation_highlights.lua"] = {hash="7fa045830f3e3c4d1bfb2885d2b69e60f59785cd", size=7339},
         ["src/features/magia_window.lua"] = {hash="c0be87f0c81253715d50b8a5ac41ae0208d7e299", size=18348},
         ["src/features/magia.lua"] = {hash="082de50b308e4392b61948c1f45961f46d14b096", size=16673},
@@ -138,7 +140,7 @@ return {
         ["src/core/util.lua"] = {hash="4b91a689c344914db61bc58d40431b5a50745d79", size=7193},
         ["src/core/hash.lua"] = {hash="362c18bf131c9939d03b59dd50568d66de8f6a5e", size=2118},
         ["src/integrations/runtime.lua"] = {hash="40f59e2ddebaa59653d67ff92d5a16b833e333bc", size=3849},
-        ["src/integrations/chimera5.lua"] = {hash="53599c32a7e675c4d9e6a78cbf8e9ef8b292f1d6", size=6479},
+        ["src/integrations/chimera5.lua"] = {hash="9c3eb5a3f40c490f87e6b3580399332ff25886c4", size=6569},
         ["plugins/chimera_vip_bridge/init.lua"] = {hash="fca58a6712376c4ba29843674f11c0e89e4540f0", size=2254},
         ["plugins/chimeravip_ui/init.lua"] = {hash="65ccb4c9d43a1277d3ee1fedf400d9614c96e1a9", size=9360},
         ["src/core/settings.lua"] = {hash="6ced30f0cf7e4da179db5f93b6f037e6fcd479d3", size=10693},

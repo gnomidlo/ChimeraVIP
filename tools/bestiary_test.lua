@@ -58,3 +58,34 @@ assert(B:resolve(k)=="sergio")
 assert(#B:spans("Sergia i garbatym wielkouchym trollem")==2)
 assert(B:add("troll")); reply(); assert(not B.data.entries[k])
 print("Bestiary merge, aliases, combat interleaving and reload: PASS")
+
+-- Official name tags: use rendered text, leave uncertain tags unchanged.
+local function npc_find(name)
+    if name=="Sergio" then return {{name="Sergio",short="garbaty wielkouchy troll"}} end
+    return {}
+end
+local tagged="Garbaty wielkouchy troll (Sergio) atakuje."
+local spans=B:npc_spans(tagged,npc_find)
+assert(#spans==1 and spans[1].form=="Garbaty wielkouchy troll (Sergio)")
+B.data.npc_tags=false
+spans=B:npc_spans(tagged,npc_find)
+assert(#spans==1 and spans[1].form=="Garbaty wielkouchy troll")
+B.data.npc_tags=true
+spans=B:npc_spans("Garbaty wielkouchy troll (Sergio?)",npc_find)
+assert(#spans==1 and spans[1].form=="Garbaty wielkouchy troll")
+local spec=dofile("plugins/chimeravip_npc_priority/init.lua")
+assert(spec.deps[1]=="npcs")
+local callback,cleanup,seen
+local ctx={use=function() return {find=npc_find} end,
+    trigger=function(_,_,fn) callback=fn end,
+    cleanup=function(_,fn) cleanup=fn end}
+getCurrentLine=function() return tagged end
+local old_highlight=B.highlight
+B.highlight=function(_,s,find) seen=s; assert(find==npc_find) end
+spec.setup(ctx)
+B.data.enabled=true; B.data.priority=true; B.active=true
+callback(); assert(seen==tagged)
+seen=nil; B.data.priority=false; callback(); assert(seen==nil)
+B.data.priority=true; cleanup(); callback(); assert(seen==nil and not chimera_vip_npc_priority)
+B.highlight=old_highlight
+print("NPC priority, rendered line and tag options: PASS")

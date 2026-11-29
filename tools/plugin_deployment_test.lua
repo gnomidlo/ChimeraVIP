@@ -23,6 +23,7 @@ local function read(path)
     return data
 end
 local plugins={
+    {"chimeravip_npc_priority","ChimeraVIP NPC priority"},
     {"chimera_vip_bridge","ChimeraVIP v5 bridge"},
     {"chimeravip_ui","ChimeraVIP 5:"}
 }
@@ -64,7 +65,7 @@ for _,name in ipairs(helpers) do
         "New helper left behind after entry-point failure")
 end
 local installed,count=bridge:sync()
-assert(installed and count==7)
+assert(installed and count==8)
 for _,p in ipairs(plugins) do
     assert(read(target.."/"..p[1].."/init.lua")==
         "-- "..p[2].."\nreturn 'new'")
