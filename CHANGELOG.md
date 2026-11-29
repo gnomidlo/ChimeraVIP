@@ -1,3 +1,8 @@
+## 0.204
+
+- Kowalstwo: bezposrednie pastelowe komunikaty oceny, wzmocnienia, potwierdzenia rozbiorki, odzysku, wprawienia i postepu serii. Bez duplikowania karty i bez zmiany polecen gry.
+- Nieznane komunikaty pozostaja widoczne; oplaty pozostaja przewidywane. Podsumowanie serii odlozone do poznania komunikatow konca i przerwania.
+
 ## 0.203
 
 - Bestiariusz: laczenie nazw, rozszerzona paleta, odmien odporny na komunikaty walki.

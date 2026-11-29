@@ -1,159 +1,186 @@
 -- ChimeraVIP / Blacksmith information
--- Collects the multi-line blacksmith appraisal and adds a compact summary.
-
+-- Replace only recognised server messages; never send crafting commands.
 chimera_vip = chimera_vip or {}
 chimera_overlay = chimera_overlay or chimera_vip
-
 local C = chimera_vip
 local U = C.util
 C.blacksmith_info = C.blacksmith_info or {}
 chimera_overlay.blacksmith_info = C.blacksmith_info
 local B = C.blacksmith_info
 
-B.trigger_ids = B.trigger_ids or {}
-B.capture = nil
-B.timer = nil
-B.timeout = 4
-
-local trim = U.trim
-local colors = U.palette
-
-local function quality_from(description)
-    local text = U.normalize(description)
-    if text:find("niezrownanym kunsztem", 1, true) then return "wybitne" end
-    if text:find("po mistrzowsku", 1, true) then return "perfekcyjne" end
-    return nil
-end
-
-function B:touch()
-    if self.timer then pcall(killTimer, self.timer) end
-    self.timer = tempTimer(self.timeout, function()
-        B.capture = nil
-        B.timer = nil
-    end)
-end
-
-function B:start(item, description, stamp_state, maker)
-    self.capture = {
-        item=trim(item), description=trim(description), quality=quality_from(description),
-        stamp_state=trim(stamp_state), maker=trim(maker),
-    }
-    self:touch()
-end
-
-function B:on_condition(current, message, ceiling)
-    if not self.capture then return end
-    self.capture.condition = tonumber(current)
-    self.capture.repair_message = trim(message)
-    self.capture.repair_ceiling = tonumber(ceiling)
-    self:touch()
-end
-
-function B:on_active(kind, stamp_state, remaining, refresh)
-    if not self.capture then return end
-    self.capture.active_kind = trim(kind)
-    self.capture.active_stamp_state = trim(stamp_state)
-    self.capture.remaining = trim(remaining)
-    self.capture.refresh = trim(refresh)
-    self:touch()
-end
-
-function B:on_options(kinds, pieces, piece_bonus, piece_duration, ingots, ingot_bonus, ingot_duration, work_time)
-    if not self.capture then return end
-    self.capture.options = trim(kinds)
-    self.capture.pieces = tonumber(pieces)
-    self.capture.piece_bonus = tonumber(piece_bonus)
-    self.capture.piece_duration = trim(piece_duration)
-    self.capture.ingots = tonumber(ingots)
-    self.capture.ingot_bonus = tonumber(ingot_bonus)
-    self.capture.ingot_duration = trim(ingot_duration)
-    self.capture.work_time = trim(work_time)
-    self:touch()
-end
-
-function B:on_salvage(amount, duration)
-    if not self.capture then return end
-    self.capture.salvage = tonumber(amount)
-    self.capture.salvage_time = trim(duration)
-    self:show()
-    self.capture = nil
-    if self.timer then pcall(killTimer, self.timer) end
-    self.timer = nil
-end
-
-function B:show()
-    local c = self.capture
-    if not c then return end
-    local P = colors()
-    hecho("\n" .. P.separator .. "-------------------------------------------------------")
-    hecho("\n" .. P.lavender .. "KOWAL" .. P.text_muted .. " - " .. P.text .. (c.item ~= "" and c.item or "przedmiot"))
-
-    local condition = c.condition and (tostring(c.condition) .. "%") or "-"
-    local ceiling = c.repair_ceiling and (tostring(c.repair_ceiling) .. "%") or "-"
-    local repair = c.repair_message ~= "" and c.repair_message or "brak danych"
-    hecho("\n  " .. P.text_muted .. "STAN: " .. P.mint .. condition
-        .. P.text_muted .. "  |  pulap naprawy: " .. P.blue .. ceiling
-        .. P.text_muted .. "  |  " .. P.text .. repair)
-
-    if c.active_kind then
-        local quality = c.quality and ("  |  jakosc: " .. P.lavender .. c.quality) or ""
-        hecho("\n  " .. P.text_muted .. "AKTYWNE: " .. P.mint .. c.active_kind
-            .. quality .. P.text_muted .. "  |  punca: " .. P.text .. c.maker
-            .. P.text_muted .. "/" .. P.yellow .. c.active_stamp_state
-            .. P.text_muted .. "  |  pozostalo: " .. P.peach .. "~" .. c.remaining)
+local function duration(raw)
+    local n, unit = U.trim(raw):match("^(%d+)%s+(%S+)$")
+    if n then
+        if unit:match("^sekund") then return n .. " s" end
+        if unit:match("^minut") then return n .. " min" end
+        if unit:match("^godzin") then return n .. " h" end
     end
-    if c.options then
-        hecho("\n  " .. P.text_muted .. "MOZLIWE: " .. P.text .. c.options
-            .. P.text_muted .. "  |  praca: " .. P.peach .. "~" .. c.work_time)
-        hecho("\n    " .. P.blue .. string.format("%-10s", "KAWALKI:") .. P.text .. tostring(c.pieces)
-            .. P.text_muted .. " -> " .. P.mint .. string.format("%+d", c.piece_bonus or 0)
-            .. P.text_muted .. " / " .. P.text .. c.piece_duration)
-        hecho("\n    " .. P.lavender .. string.format("%-10s", "SZTABKI:") .. P.text .. tostring(c.ingots)
-            .. P.text_muted .. " -> " .. P.mint .. string.format("%+d", c.ingot_bonus or 0)
-            .. P.text_muted .. " / " .. P.text .. c.ingot_duration)
-    end
-    if c.salvage then
-        hecho("\n  " .. P.text_muted .. "ROZBIORKA: " .. P.mint .. tostring(c.salvage) .. " kawalki"
-            .. P.text_muted .. "  |  czas: " .. P.peach .. "~" .. c.salvage_time)
-    end
-    hecho("\n" .. P.separator .. "-------------------------------------------------------\n")
+    return U.trim(raw)
 end
 
-function B:highlight_event(label, color_key)
-    if type(selectString) ~= "function" then return end
-    local found = selectString(label, 1)
-    if not found or found < 0 then return end
-    local r, g, b = U.hex_to_rgb(colors()[color_key or "lavender"])
-    if r and type(setFgColor) == "function" then pcall(setFgColor, r, g, b) end
-    if type(setBold) == "function" then pcall(setBold, true) end
-    if type(resetFormat) == "function" then pcall(resetFormat) end
+local function money(raw, P)
+    -- Only abbreviate a fully understood price; never silently drop a fee.
+    local parts, rest = {}, U.trim(raw)
+    local suffix = {mithryl={"mt",P.lavender}, zlot={"z",P.yellow},
+        srebr={"s",P.text}, miedz={"m",P.peach}}
+    while rest ~= "" do
+        local n, word, tail = rest:match("^(%d+)%s+(%a+)(.*)$")
+        if not n then return P.text .. raw end
+        local entry
+        for prefix, value in pairs(suffix) do
+            if word:sub(1,#prefix) == prefix then entry = value; break end
+        end
+        if not entry then return P.text .. raw end
+        parts[#parts+1] = entry[2] .. n .. entry[1]
+        rest = U.trim(tail)
+        if rest:match("^monet%a*$") then rest = "" end
+        rest = rest:gsub("^,%s*", ""):gsub("^i%s+", "")
+    end
+    return #parts > 0 and table.concat(parts, P.text_muted .. " ") or P.text .. raw
+end
+
+local function condition_color(n, P)
+    n = tonumber(n)
+    if n >= 90 then return P.mint end
+    if n >= 60 then return P.yellow end
+    if n >= 30 then return P.peach end
+    return P.rose
+end
+
+local function row(label, value, color, P)
+    return P.text_muted .. "  " .. label .. ": " .. color .. value
+end
+
+local function rewrite(renderer)
+    local P = U.palette()
+    local text = renderer(P, unpack(matches, 2))
+    if type(text) ~= "string" or text == "" then return end
+    if U.gag_line() then
+        hecho(text .. "\n")
+        if type(resetFormat) == "function" then resetFormat() end
+    end
 end
 
 function B:install()
     U.clear_triggers(self)
-    self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(
-        [[^(.+?) zostal(?:a|o|y)? (.+?) i oznaczon(?:y|a|e) (.+?) kowalska punca (.+?)\.$]],
-        function() B:start(matches[2], matches[3], matches[4], matches[5]) end)
-    self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(
-        [[^Jako kowal oceniasz (?:jego|jej|ich) stan na (\d+)% pierwotnego\. (.+?) \(twoj pulap to (\d+)%\)\.$]],
-        function() B:on_condition(matches[2], matches[3], matches[4]) end)
-    self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(
-        [[^Nosi kowalskie wzmocnienie \((.+?), punca (.+?), jeszcze okolo (.+?)\); (.+?)\.$]],
-        function() B:on_active(matches[2], matches[3], matches[4], matches[5]) end)
-    self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(
-        [[^Mozesz (?:go|ja|je) wzmocnic \((.+?)\): koszt (\d+) kawalki? metalu \(([+-]\d+), na (.+?)\) albo (\d+) sztabki? \(([+-]\d+), na (.+?)\), praca okolo (.+?)\.$]],
-        function() B:on_options(matches[2], matches[3], matches[4], matches[5], matches[6], matches[7], matches[8], matches[9]) end)
-    self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(
-        [[^Rozbiorka dalaby (\d+) kawalki? metalu i trwalaby okolo (.+?)\.$]],
-        function() B:on_salvage(matches[2], matches[3]) end)
+    -- Clean up a capture left by the pre-0.204 implementation on hot reload.
+    if self.timer then pcall(killTimer, self.timer) end
+    self.timer, self.capture = nil, nil
 
+    local function add(pattern, renderer)
+        self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(pattern, function()
+            rewrite(renderer)
+        end)
+    end
+
+    add([[^(.+?) zostal(?:a|o|y)? (.+?) i oznaczon(?:y|a|e) (.+?) kowalska punca (.+?)\.\s*$]],
+        function(P, item, description, stamp, maker)
+            -- Keep the original description unless it is a known quality phrase.
+            return P.text_muted .. "  " .. P.text .. item .. "\n"
+                .. row("Wykonanie", description, P.lavender, P)
+                .. P.text_muted .. "  |  Punca: " .. P.text .. maker
+                .. P.text_muted .. " (" .. P.yellow .. stamp .. P.text_muted .. ")"
+        end)
+
+    add([[^Jako kowal oceniasz (?:jego|jej|ich) stan na (\d+)% pierwotnego\. (?:Jego|Jej|Ich) obrobka przekracza jednak twoje obecne umiejetnosci\.\s*$]],
+        function(P, n)
+            return row("Stan", n .. "%", condition_color(n,P), P)
+                .. P.text_muted .. "  |  " .. P.rose .. "Obrobka niedostepna"
+        end)
+
+    add([[^Jako kowal oceniasz (?:jego|jej|ich) stan na (\d+)% pierwotnego\. (.+?) \(twoj pulap to (\d+)%\)\.\s*$]],
+        function(P, n, message, ceiling)
+            local text = row("Stan", n .. "%", condition_color(n,P), P)
+                .. P.text_muted .. "  |  Pulap naprawy: " .. P.blue .. ceiling .. "%"
+            if message:match("^Nie potrafisz obecnie poprawic .+ stanu$") then
+                return text .. P.text_muted .. "  |  " .. P.rose .. "Naprawa niedostepna"
+            end
+            return text .. P.text_muted .. "  |  " .. P.text .. message
+        end)
+
+    add([[^Nosi kowalskie wzmocnienie \((.+?), punca (.+?), jeszcze okolo (.+?)\); (.+?)\.\s*$]],
+        function(P, kind, stamp, remaining, refresh)
+            return row("Wzmocnienie", kind, P.mint, P)
+                .. P.text_muted .. "  |  Punca: " .. P.yellow .. stamp
+                .. P.text_muted .. "  |  " .. P.peach .. "~" .. duration(remaining)
+                .. "\n  " .. P.text_muted .. refresh
+        end)
+
+    local pieces = [[(?:kawalek|kawalki|kawalkow)]]
+    local ingots = [[(?:sztabka|sztabke|sztabki|sztabek)]]
+    add([[^Mozesz (?:go|ja|je) wzmocnic \((.+?)\): koszt (\d+) ]] .. pieces
+        .. [[ metalu \(([+-]\d+), na (.+?)\) albo (\d+) ]] .. ingots
+        .. [[ \(([+-]\d+), na (.+?)\), praca okolo (.+?)\.\s*$]],
+        function(P, kinds, count, bonus, time, bars, bar_bonus, bar_time, work)
+            return row("Wzmocnienie", kinds, P.text, P)
+                .. "\n    " .. P.blue .. count .. P.text_muted .. " kaw. metalu  →  "
+                .. P.mint .. bonus .. P.text_muted .. " / " .. P.peach .. duration(time)
+                .. "\n    " .. P.lavender .. bars .. P.text_muted .. " szt.  →  "
+                .. P.mint .. bar_bonus .. P.text_muted .. " / " .. P.peach .. duration(bar_time)
+                .. "\n" .. row("Czas pracy", "~" .. duration(work), P.peach, P)
+        end)
+
+    add([[^Rozbiorka dalaby (\d+) ]] .. pieces .. [[ metalu i trwalaby okolo (.+?)\.\s*$]],
+        function(P, n, time)
+            return row("Rozbiorka", n .. " metalu", P.mint, P)
+                .. P.text_muted .. "  |  " .. P.peach .. "~" .. duration(time)
+        end)
+
+    local function confirmation(P, item, amount, fee, per_item)
+        local text = P.lavender .. "  ◆ Rozbiorka — " .. P.text .. item
+            .. "\n  " .. row("Odzysk", "~" .. amount .. " metalu", P.mint, P)
+            .. P.text_muted .. "  |  Koszt: " .. money(fee,P)
+        if per_item then
+            text = text .. P.text_muted .. " (" .. money(per_item,P)
+                .. P.text_muted .. " / przedmiot; pobierany przy kazdym)"
+        end
+        return text .. "\n    " .. P.rose .. "Bezpowrotne zniszczenie."
+            .. P.text_muted .. " Powtorz polecenie" .. (per_item and ", aby potwierdzic cala serie." or ", aby potwierdzic.")
+    end
+
+    add([[^Rozbiorka bezpowrotnie zniszczy (.+?)\. Przewidywany metalowy odzysk: (\d+) ]]
+        .. pieces .. [[ metalu\. .+? wskazuje stanowisko i informuje cie, ze oplata za jego uzycie wynosi (.+?)\. Powtorz polecenie, aby potwierdzic\.\s*$]],
+        function(P, item, n, fee) return confirmation(P,item,n,fee) end)
+
+    add([[^Rozbiorka bezpowrotnie zniszczy (.+?)\. Przewidywany metalowy odzysk lacznie: (\d+) ]]
+        .. pieces .. [[ metalu\. Oplata za stanowisko wynosi (.+?) za kazdy przedmiot, razem (.+?); pobierana przy kazdym\. Powtorz polecenie, aby potwierdzic cala serie\.\s*$]],
+        function(P, item, n, per_item, total) return confirmation(P,item,n,total,per_item) end)
+
+    add([[^Konczysz rozbiorke (.+?) i zbierasz metal nadajacy sie do dalszej pracy\.\s*$]],
+        function(P, item) return row("Koniec rozbiorki",item,P.text,P) end)
+
+    add([[^Uzyskany metalowy odzysk: (\d+) ]] .. pieces .. [[ metalu\.\s*$]],
+        function(P, n) return row("Odzysk","+" .. n .. " metalu",P.mint,P) end)
+
+    add([[^Czujesz, ze twoje kowalskie wprawienie nieco wzroslo\.\s*$]],
+        function(P) return P.lavender .. "  ↑ Kowalskie wprawienie" end)
+
+    add([[^Bierzesz sie za kolejny przedmiot: (.+?) \((\d+)/(\d+)\)\.\s*$]],
+        function(P, item, current, total)
+            return P.blue .. "  [" .. current .. "/" .. total .. "] " .. P.text .. item
+        end)
+
+    -- Exact standalone messages can be replaced; embedded event messages
+    -- keep their original text, including any extra details.
     for _, event in ipairs({
         {"Perfekcyjne wykonanie!", "lavender"}, {"Wybitne wykonanie!", "lavender"},
         {"Krytyczna rozbiorka!", "mint"}, {"Zaoszczedzony material:", "yellow"},
     }) do
-        local label, color_key = event[1], event[2]
-        self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(U.pcre_escape(label), function()
-            B:highlight_event(label, color_key)
+        local label, key = event[1], event[2]
+        if label:sub(-1) == "!" then
+            add("^" .. U.pcre_escape(label) .. [[\s*$]], function(P)
+                return P[key] .. "  ◆ " .. label:sub(1,-2)
+            end)
+        end
+        self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger("^.*" .. U.pcre_escape(label) .. ".*$", function()
+            if U.trim(matches[1]) == label and label:sub(-1) == "!" then return end
+            if type(selectString) ~= "function" then return end
+            local pos = selectString(label, 1)
+            if not pos or pos < 0 then return end
+            local r,g,b = U.hex_to_rgb(U.palette()[key])
+            if r and type(setFgColor) == "function" then setFgColor(r,g,b) end
+            if type(setBold) == "function" then setBold(true) end
+            if type(resetFormat) == "function" then resetFormat() end
         end)
     end
 end
