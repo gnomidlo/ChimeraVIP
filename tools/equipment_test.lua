@@ -8,7 +8,12 @@ function tempTimer(seconds, callback)
     return next_timer_id
 end
 function killTimer(id) timers[id] = nil end
-function tempRegexTrigger() return 1 end
+local triggers, gagged = {}, 0
+function tempRegexTrigger(pattern, callback)
+    triggers[#triggers+1] = {pattern=pattern, callback=callback}
+    return #triggers
+end
+function deleteLine() gagged = gagged + 1 end
 function tempAlias() return 1 end
 function killTrigger() end
 function killAlias() end
@@ -105,4 +110,52 @@ assert(magic_weapon:find("SKUT: ", 1, true) and magic_weapon:find("31", 1, true)
 flush_short_timers()
 magic_weapon = table.concat(output)
 assert(select(2, magic_weapon:gsub("OCENA %-", "")) == 1, "podsumowanie nie moze sie powielic")
+local function fire(prefix, raw, ...)
+    for _, trigger in ipairs(triggers) do
+        if trigger.pattern:sub(1,#prefix) == prefix then
+            matches = {raw, ...}
+            trigger.callback()
+            return
+        end
+    end
+    error("trigger not found: " .. prefix)
+end
+output, gagged = {}, 0
+fire("^Oceniasz starannie", "Oceniasz starannie mlot.", "mlot")
+fire("^Oceniasz, ze", "Oceniasz, ze mlot wazy 7400 gramow, zas jego objetosc wynosi 2300 mililitrow.", "mlot","7400","gramow","2300")
+fire("^Wydaje ci sie, ze jest wart", "Wydaje ci sie, ze jest wart 16 zlotych, 13 srebrnych i 4 miedzianych monet.", "16 zlotych, 13 srebrnych i 4 miedzianych monet")
+fire("^Wyglada na to, ze mogl", "Wyglada na to, ze moglby ci jeszcze dlugo sluzyc.", "dlugo")
+fire("^Typ broni:", "Typ broni: mlot Chwyt: jednoreczna", "mlot","jednoreczna")
+fire("^Obrazenia:", "Obrazenia: obuchowe", "obuchowe")
+fire("^Wywazenie:", "Wywazenie: kiepsko [13] Skutecznosc: niezwykle skuteczne [33]", "kiepsko","13","niezwykle skuteczne","33")
+fire("^Ta bronia", "Ta bronia mozna zadawac obrazenia obuchowe, do jej wykonania uzyto takze stali i srebra.", "obuchowe","stali i srebra")
+assert(gagged == 8)
+flush_short_timers()
+local compact = table.concat(output)
+for _, expected in ipairs({"OCENA", "7.4 kg", "2300 ml", "16z", "13s", "4m", "24-48h", "stali i srebra", "46"}) do
+    assert(compact:find(expected,1,true), expected)
+end
+assert(not compact:find("Oceniasz, ze",1,true))
+assert(not compact:find("Ta bronia mozna",1,true))
+output, gagged = {}, 0
+fire("^Oceniasz starannie", "Oceniasz starannie buzdygan.", "buzdygan")
+fire("^Wydaje ci sie, ze ta bron", "Wydaje ci sie, ze ta bron bedzie ci jeszcze troszke sluzyc.", "troszke")
+fire("^Rozsypie sie", "Rozsypie sie w pyl za okolo 25 godzin.", "25 godzin")
+fire("^Typ broni:", "Typ broni: maczuga Chwyt: jednoreczna", "maczuga","jednoreczna")
+fire("^Wywazenie:", "Wywazenie: kiepsko [15] Skutecznosc: niezwykle skuteczne [35]", "kiepsko","15","niezwykle skuteczne","35")
+fire("^Sadzac po", "Sadzac po delikatnym drzeniu, w tej broni zostala zakleta jakas magia.")
+assert(gagged == 6)
+assert(table.concat(output):find("MAGIA",1,true))
+assert(table.concat(output):find("~25h",1,true))
+assert(not table.concat(output):find("Rozsypie sie",1,true))
+output, gagged = {}, 0
+fire("^Oceniasz starannie", "Oceniasz starannie tarcze.", "tarcze")
+fire("^Oceniasz, ze", "Oceniasz, ze tarcza wazy 500 gramow, zas jej objetosc wynosi 200 mililitrow.", "tarcza","500","gramow","200")
+fire("^Klasa pancerza", "Klasa pancerza (klute/ciete/obuchowe): ramie 5/6/7.", "ramie 5/6/7")
+assert(table.concat(output):find("Oceniasz, ze tarcza",1,true), "armor raw text restored")
+flush_short_timers()
+output, gagged = {}, 0
+fire("^Oceniasz starannie", "Oceniasz starannie nieznany przedmiot.", "nieznany przedmiot")
+W:reset_capture()
+assert(table.concat(output):find("Oceniasz starannie nieznany przedmiot.",1,true))
 print("Equipment tests: PASS")

@@ -67,7 +67,7 @@ function B:install()
     U.clear_triggers(self)
     -- Clean up a capture left by the pre-0.204 implementation on hot reload.
     if self.timer then pcall(killTimer, self.timer) end
-    self.timer, self.capture = nil, nil
+    self.timer, self.capture, self.series = nil, nil, nil
 
     local function add(pattern, renderer)
         self.trigger_ids[#self.trigger_ids+1] = tempRegexTrigger(pattern, function()
@@ -129,6 +129,9 @@ function B:install()
         end)
 
     local function confirmation(P, item, amount, fee, per_item)
+        -- A confirmation is a preview, not proof that work has begun.
+        B.series = per_item and {expected=tonumber(amount), fee=fee, completed=0,
+            recovered=0, metal=0, practice=0, valid=true} or nil
         local text = P.lavender .. "  ◆ Rozbiorka — " .. P.text .. item
             .. "\n  " .. row("Odzysk", "~" .. amount .. " metalu", P.mint, P)
             .. P.text_muted .. "  |  Koszt: " .. money(fee,P)
@@ -149,20 +152,75 @@ function B:install()
         function(P, item, n, per_item, total) return confirmation(P,item,n,total,per_item) end)
 
     add([[^Konczysz rozbiorke (.+?) i zbierasz metal nadajacy sie do dalszej pracy\.\s*$]],
-        function(P, item) return row("Koniec rozbiorki",item,P.text,P) end)
+        function(P, item)
+            local s = B.series
+            if s then
+                if s.awaiting then s.valid = false end
+                s.completed = s.completed + 1
+                s.awaiting, s.last_recovered = true, false
+            end
+            return row("Koniec rozbiorki",item,P.text,P)
+        end)
 
     add([[^Praca nad (?:nim|nia|nimi) moze cie jeszcze czegos nauczyc\.\s*$]],
         function(P) return row("Nauka", "Mozliwy wzrost wprawienia", P.lavender, P) end)
 
     add([[^Uzyskany metalowy odzysk: (\d+) ]] .. pieces .. [[ metalu\.\s*$]],
-        function(P, n) return row("Odzysk","+" .. n .. " metalu",P.mint,P) end)
+        function(P, n)
+            local s = B.series
+            if s then
+                if s.awaiting then
+                    s.recovered = s.recovered + 1
+                    s.metal = s.metal + tonumber(n)
+                    s.awaiting, s.last_recovered = false, true
+                else
+                    s.valid = false
+                end
+            end
+            return row("Odzysk","+" .. n .. " metalu",P.mint,P)
+        end)
 
     add([[^Czujesz, ze twoje kowalskie wprawienie nieco wzroslo\.\s*$]],
-        function(P) return P.lavender .. "  ↑ Kowalskie wprawienie" end)
+        function(P)
+            local s = B.series
+            if s and (s.awaiting or s.last_recovered) then s.practice = s.practice + 1 end
+            return P.lavender .. "  ↑ Kowalskie wprawienie"
+        end)
 
     add([[^Bierzesz sie za kolejny przedmiot: (.+?) \((\d+)/(\d+)\)\.\s*$]],
         function(P, item, current, total)
+            local s = B.series
+            if s then
+                if s.awaiting or tonumber(current) ~= s.completed + 1
+                    or (s.total and s.total ~= tonumber(total)) then s.valid = false end
+                s.total, s.last_recovered = tonumber(total), false
+            end
             return P.blue .. "  [" .. current .. "/" .. total .. "] " .. P.text .. item
+        end)
+
+    add([[^Seria rozbiorek zakonczona: rozebrano (\d+) z (\d+)\.\s*$]],
+        function(P, completed, total)
+            local s = B.series
+            B.series = nil
+            local text = P.lavender .. "  ◆ Seria rozbiorek zakonczona"
+                .. "\n" .. row("Przedmioty", completed .. "/" .. total,
+                    completed == total and P.mint or P.yellow, P)
+            -- Only report aggregates when every server-confirmed item was observed.
+            if s and s.valid and not s.awaiting and s.completed == tonumber(completed)
+                and s.recovered == tonumber(completed) and (not s.total or s.total == tonumber(total))
+                and s.completed > 0 then
+                text = text .. "\n" .. row("Odzysk", "+" .. s.metal .. " metalu", P.mint, P)
+                    .. P.text_muted .. "  |  Przewidywano: " .. P.text .. tostring(s.expected)
+                    .. "\n" .. row("Wprawienie", "↑ " .. s.practice .. " razy", P.lavender, P)
+                    .. "\n" .. row("Plan kosztu serii", money(s.fee,P), P.text, P)
+            end
+            return text
+        end)
+
+    add([[^Jako kowal widzisz, ze to przedmiot magiczny -- nie podejmiesz sie jego rozbiorki ani obrobki\.\s*$]],
+        function(P)
+            return P.lavender .. "  Magia" .. P.text_muted .. "  |  "
+                .. P.rose .. "Rozbiorka i obrobka niedostepne"
         end)
 
     -- Exact standalone messages can be replaced; embedded event messages
