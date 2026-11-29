@@ -218,6 +218,11 @@ function B:install()
                 .. P.rose .. "Rozbiorka i obrobka niedostepne"
         end)
 
+    add([[^Jako kowal widzisz, ze ten przedmiot nie ma metalowych czesci nadajacych sie do obrobki\.\s*$]],
+        function(P)
+            return row("Kowalstwo", "Brak metalowych czesci do obrobki", P.rose, P)
+        end)
+
     -- Exact standalone messages can be replaced; embedded event messages
     -- keep their original text, including any extra details.
     for _, event in ipairs({

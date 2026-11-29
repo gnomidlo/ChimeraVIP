@@ -6,6 +6,7 @@ return {
     raw_base = "https://raw.githubusercontent.com/gnomidlo/ChimeraVIP/main/",
     changes = {
         "0.207: Ocena broni i pancerza oraz kowalstwo - bezposrednia zamiana linii, bez kart",
+        "Kowalstwo - informacja o braku metalowych czesci do obrobki",
         "0.206: Kowalstwo - podsumowanie serii, blokada magii i zwiezla ocena broni",
         "0.205: Kowalstwo - oddzielne wiersze i informacja o mozliwosci nauki",
         "0.204: Kowalstwo - minimalistyczne komunikaty oceny i rozbiorki",
@@ -168,7 +169,7 @@ return {
         ["src/features/retainer_progress.lua"] = {hash="8aa0930be8f286029f812d0e41d9018a357bb403", size=13991},
         ["src/features/equipment_view.lua"] = {hash="14d6f882f2b48d1b937603949a7d21b81027e49b", size=1721},
         ["src/features/weapon_info.lua"] = {hash="6fc19f0e6cfd97b718ed9538d32a3cddcef983dc", size=14113},
-        ["src/features/blacksmith_info.lua"] = {hash="c6253ca9b8ad28b3296ae3b2fa60acca8f81d665", size=11724},
+        ["src/features/blacksmith_info.lua"] = {hash="135a399d03157b45a84c28471812a3312a697603", size=11950},
         ["src/ui/footer_controls.lua"] = {hash="7c5cc9bd01de155992a81f520475ba72b2096061", size=12941},
         ["src/ui/module_controls.lua"] = {hash="a2c5d747bedc7b91d6d3b23d19b12b797e627a0c", size=3618},
     },

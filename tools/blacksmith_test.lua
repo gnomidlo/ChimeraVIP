@@ -68,7 +68,8 @@ for _, t in ipairs(triggers) do
     end
 end
 check("^Seria rozbiorek zakonczona", {"11","11"}, {"Seria rozbiorek zakonczona", "Przedmioty: 11/11"})
-check("^Jako kowal widzisz", {}, {"Magia", "Rozbiorka i obrobka niedostepne"})
+check("^Jako kowal widzisz, ze to przedmiot magiczny", {}, {"Magia", "Rozbiorka i obrobka niedostepne"})
+check("^Jako kowal widzisz, ze ten przedmiot", {}, {"Kowalstwo: Brak metalowych czesci do obrobki"})
 local series_prefix = [[^Rozbiorka bezpowrotnie zniszczy (.+?)\. Przewidywany metalowy odzysk lacznie:]]
 check(series_prefix, {"wiele toporow","8","1 srebrna","2 srebrne"}, {"~8 metalu"})
 check("^Konczysz rozbiorke", {"topora"}, {"Koniec rozbiorki"})
