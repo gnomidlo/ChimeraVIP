@@ -41,6 +41,7 @@ function B:cancel()
     if self.timer then killTimer(self.timer); self.timer=nil end
 end
 function B:cleanup()
+    self.active=false
     self:cancel()
     U.clear_aliases(self); U.clear_triggers(self)
     for _,id in pairs(self.handlers or {}) do pcall(killAnonymousEventHandler,id) end
@@ -48,9 +49,12 @@ function B:cleanup()
 end
 B:cleanup()
 local saved=C.settings.data.bestiary
-B.data={entries={},colors=U.deep_copy(palette),enabled=true}
+B.data={entries={},colors=U.deep_copy(palette),enabled=true,priority=true,bold=true,npc_tags=true}
 if type(saved)=="table" then
     B.data.enabled=saved.enabled~=false
+    B.data.priority=saved.priority~=false
+    B.data.bold=saved.bold~=false
+    B.data.npc_tags=saved.npc_tags~=false
     for k,v in pairs(type(saved.colors)=="table" and saved.colors or {}) do
         if levels[k] and type(v)=="string" and v:match("^#%x%x%x%x%x%x$") then B.data.colors[k]=v end
     end
@@ -183,20 +187,87 @@ function B:spans(text)
                 local literal=text:sub(a,b)
                 local n,pos=0,1
                 while pos<=a do local x,y=text:find(literal,pos,true); if not x or x>a then break end; n=n+1; pos=y+1 end
-                result[#result+1]={form=literal,n=n,key=item.key}
+                result[#result+1]={form=literal,n=n,key=item.key,first=a,last=b}
             end
             offset=b+1
         end
     end
     return result
 end
-function B:highlight(text)
+-- NPC tags are inserted by upstream before this pass. Only trust a tag
+-- if its preceding description matches the official NPC record.
+function B:npc_spans(text,find)
+    local spans=self:spans(text)
+    if type(find)~="function" then return spans end
+    local normalized=lower(text)
+    local tags={}
+    for a,body,b in text:gmatch("() %(([^()\r\n]+)%)()") do
+        local uncertain=body:sub(-1)=="?"
+        local names=uncertain and body:sub(1,-2) or body
+        local first,owner,conflict
+        for name in names:gmatch("[^/]+") do
+            local ok,rows=pcall(find,name)
+            if ok and type(rows)=="table" then
+                for _,npc in ipairs(rows) do
+                    local short=type(npc.short)=="string" and lower(npc.short) or ""
+                    local start=a-#short
+                    if #short>0 and start>=1 and normalized:sub(start,a-1)==short
+                        and not word(text:sub(start-1,start-1)) then
+                        if not first or start<first then first=start end
+                        local candidate
+                        for _,s in ipairs(spans) do
+                            if (s.first==start and s.last==a-1)
+                                or (s.first==a+2 and s.last==b-2) then
+                                if candidate and candidate~=s.key then conflict=true end
+                                candidate=s.key
+                            end
+                        end
+                        if candidate then
+                            if owner and owner~=candidate then conflict=true end
+                            owner=candidate
+                        end
+                    end
+                end
+            end
+        end
+        if first then tags[#tags+1]={first=first,tag=a,last=b-1,owner=owner,
+            certain=not uncertain and not names:find("/",1,true) and not conflict} end
+    end
+    local result={}
+    for _,s in ipairs(spans) do
+        local keep=true
+        for _,t in ipairs(tags) do
+            if s.first>=t.tag and s.last<=t.last then keep=false end
+            if self.data.npc_tags and t.certain and t.owner and s.key==t.owner
+                and s.first>=t.first and s.last<=t.last then keep=false end
+        end
+        if keep then result[#result+1]=s end
+    end
+    if self.data.npc_tags then
+        for _,t in ipairs(tags) do
+            if t.certain and t.owner then
+                local literal=text:sub(t.first,t.last)
+                local pos,n=1,0
+                while pos<=t.first do
+                    local x,y=text:find(literal,pos,true)
+                    if not x or x>t.first then break end
+                    n=n+1; pos=y+1
+                end
+                result[#result+1]={form=literal,n=n,key=t.owner,first=t.first,last=t.last}
+            end
+        end
+    end
+    return result
+end
+function B:highlight(text,find)
     if not self.data.enabled then return end
-    for _,s in ipairs(self:spans(text)) do
+    local spans=self:npc_spans(text,find)
+    if #spans==0 then return end
+    for _,s in ipairs(spans) do
         if selectString(s.form,s.n)>-1 then
             local r,g,b=U.hex_to_rgb(self.data.colors[self.data.entries[s.key].level])
             setFgColor(r,g,b)
-            if type(setBold)=="function" then setBold(true) end
+            if self.data.bold and type(setBold)=="function" then setBold(true) end
         end
     end
     deselect(); resetFormat()
@@ -377,6 +448,19 @@ function B:colors(level)
         hecho("\n")
     end
     link(self.data.enabled and "Wylacz" or "Wlacz","toggle",""); hecho("\n")
+    for _,item in ipairs({{"priority","Priorytet VIP"},{"bold","Pogrubienie"},{"npc_tags","Dopiski NPC"}}) do
+        out(item[2]..": "..(self.data[item[1]] and "ON" or "OFF"))
+        link("Przelacz","toggle_format",item[1]); hecho("\n")
+    end
+    if self.data.priority and not _G.chimera_vip_npc_priority then
+        out("Warstwa NPC niedostepna; zwykle kolorowanie aktywne.","#EFD8A6")
+    end
+end
+function B:toggle_format(key)
+    if key~="priority" and key~="bold" and key~="npc_tags" then return false end
+    local data=U.deep_copy(self.data); data[key]=not data[key]
+    if self:commit(data) then self:colors(""); return true end
+    return false
 end
 function B:toggle()
     local data=U.deep_copy(self.data); data.enabled=not data.enabled
@@ -423,7 +507,12 @@ function B:command(s)
     local k=self:resolve(s); if k then self:card(k) end
 end
 B:rebuild()
-B.trigger_ids={tempRegexTrigger("^.*$",function() local t=line or matches[1] or ""; B:highlight(t); B:parse(t) end)}
+B.active=true
+B.trigger_ids={tempRegexTrigger("^.*$",function()
+    local t=line or matches[1] or ""
+    if not B.data.priority or not _G.chimera_vip_npc_priority then B:highlight(t) end
+    B:parse(t)
+end)}
 B.alias_ids={
     tempAlias("^/boss(?:\\s+(.*))?\\s*$",function() B:command(matches[2]) end),
     tempAlias("^/bosskolor(?:\\s+(.*))?\\s*$",function()
