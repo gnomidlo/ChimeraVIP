@@ -148,7 +148,7 @@ end
 
 function S:parse_practice_table_line(line)
     if not self.skill_capture then return false end
-    local name, practice, theory, rest = trim(line):match("^(.-)%s+(%d+)%s+(%d+)%s*(.*)$")
+    local name, practice, capped, theory, rest = trim(line):match("^(.-)%s+(%d+)(%^?)%s+(%d+)%s*(.*)$")
     if not name or trim(name) == "" then return false end
     rest = trim(rest)
 
@@ -181,6 +181,7 @@ function S:parse_practice_table_line(line)
     self:add_skill(name, "Poziom: " .. practice, practice)
     local skill = self.skill_capture.skills[normalize(name)]
     skill.numeric = true
+    skill.capped = capped == "^"
     skill.theory = tonumber(theory)
     skill.theory_level = "Teoria: " .. theory
     skill.bonus = bonus
@@ -220,9 +221,9 @@ function S:parse_skill_line(line)
     if line:match("^[^:]+:%s*%d+") then
         local pending, rest = {}, line
         while rest ~= "" do
-            local name, value, tail = rest:match("^([^:]+):%s*(%d+)(.*)$")
+            local name, value, capped, tail = rest:match("^([^:]+):%s*(%d+)(%^?)(.*)$")
             if not name or trim(name) == "" then return false end
-            local skill = {name=trim(name), value=tonumber(value), numeric=true}
+            local skill = {name=trim(name), value=tonumber(value), numeric=true, capped=capped == "^"}
             tail = trim(tail)
             if tail:sub(1, 1) == "(" then
                 local detail, remaining = tail:match("^%(([^()]*)%)%s*(.*)$")
@@ -290,10 +291,43 @@ function S:parse_skill_line(line)
     return false
 end
 
+-- The server wraps the saved training list across multiple lines.
+function S:parse_cap_note(line)
+    local capture = self.skill_capture
+    if not capture then return false end
+    line = trim(line)
+    if line:match("^%^%s+ograniczone obecnym maksimum") then
+        capture.cap_note = line
+    elseif capture.cap_note and line ~= "" then
+        capture.cap_note = capture.cap_note .. " " .. line
+    else
+        return false
+    end
+    local body = capture.cap_note:match("prawo:%s*(.-)%.%s*$")
+    if body then
+        for entry in body:gmatch("[^,]+") do
+            local name, saved = trim(entry):match("^(.-)%s+(%d+)$")
+            local skill = name and capture.skills[normalize(name)]
+            if skill then
+                skill.capped = true
+                skill.saved_value = tonumber(saved)
+            end
+        end
+        capture.cap_note = nil
+    end
+    return true
+end
+
+local function skill_delta(skill, previous)
+    if not previous or skill.untrained or previous.untrained then return 0 end
+    if (skill.capped and not skill.saved_value) or
+        (previous.capped and not previous.saved_value) then return 0 end
+    return (skill.saved_value or skill.value) - (previous.saved_value or previous.value)
+end
+
 function S:print_skill(skill, previous, has_total_column)
     local P = colors()
-    local delta = previous and not skill.untrained and not previous.untrained
-        and math.max(0, skill.value - previous.value) or 0
+    local delta = math.max(0, skill_delta(skill, previous))
     do
         hecho(P.text .. pad(skill.name, self.name_width or NAME_WIDTH))
         local function cell(text, hint, color)
@@ -312,7 +346,15 @@ function S:print_skill(skill, previous, has_total_column)
             hint = hint .. (percent and ("; praktyka / teoria: " .. format_percent(percent))
                 or "; brak dodatniej wartosci teorii")
         end
-        cell(string.format("%10s", value), hint, color)
+        if skill.capped then
+            local suffix = skill.saved_value and ("/" .. skill.saved_value) or "^"
+            hint = hint .. "; ograniczone przez specjalizacje lub fach"
+            if skill.saved_value then hint = hint .. "; zapisane wyszkolenie: " .. skill.saved_value end
+            cell(string.rep(" ", math.max(0, 10 - #value - #suffix)) .. value, hint, color)
+            cell(suffix, hint, P.peach)
+        else
+            cell(string.format("%10s", value), hint, color)
+        end
         cell(string.format("%8s", skill.theory or "--"), skill.theory_level or "Nie dotyczy", P.blue)
         local exercises, exercise_hint, exercise_color = "--", "Brak danych o cwiczeniach", P.text_muted
         if skill.exercises ~= nil and skill.required and skill.required > 0 then
@@ -372,8 +414,7 @@ end
 function S:record_snapshot_gains(capture)
     for key, skill in pairs(capture.skills or {}) do
         local previous = self.previous_skills[key]
-        local delta = previous and not skill.untrained and not previous.untrained
-            and (tonumber(skill.value) or 0) - (tonumber(previous.value) or 0) or 0
+        local delta = skill_delta(skill, previous)
         if delta > 0 then
             self.session_gains[skill.name] = (self.session_gains[skill.name] or 0) + delta
         end
@@ -444,7 +485,7 @@ function S:finish_skills()
 
     self.previous_skills = {}
     for key, skill in pairs(capture.skills) do
-        self.previous_skills[key] = {name=skill.name, level=skill.level, value=skill.value, untrained=skill.untrained}
+        self.previous_skills[key] = {name=skill.name, level=skill.level, value=skill.value, untrained=skill.untrained, capped=skill.capped, saved_value=skill.saved_value}
     end
 
     self.previous_abilities = {}
@@ -590,10 +631,18 @@ function S:install()
     )
 
     self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger(
-        [[^\s*.+?\s+\d+\s+\d+(?:\s+[+-]?\d+){0,2}(?:\s+\d+/\d+)?\s*$]],
+        [[^\s*.+?\s+\d+\^?\s+\d+(?:\s+[+-]?\d+){0,2}(?:\s+\d+/\d+)?\s*$]],
         function()
             if not S.skill_capture then return end
             if S:parse_practice_table_line(getCurrentLine()) then gag_line(); S:touch_skill_timer() end
+        end
+    )
+
+    self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger(
+        [[^\s*(?:\^\s+ograniczone obecnym maksimum.*|wyszkolenie zostaje.*|[^:]+\s+\d+,\s*.+\.\s*)\s*$]],
+        function()
+            if not S.skill_capture then return end
+            if S:parse_cap_note(getCurrentLine()) then gag_line(); S:touch_skill_timer() end
         end
     )
 
