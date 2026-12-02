@@ -1,6 +1,6 @@
 return {
     name = "ChimeraVIP",
-    version = "0.207",
+    version = "0.208",
     schema = 2,
     tested_upstream = "5.0.1",
     raw_base = "https://raw.githubusercontent.com/gnomidlo/ChimeraVIP/main/",

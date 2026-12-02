@@ -336,3 +336,34 @@ local old_table_rendered = table.concat(old_table_output):gsub('#%x%x%x%x%x%x', 
 assert(not old_table_rendered:find('razem', 1, true))
 assert(old_table_rendered:find(string.format('%10s%8s%8s%12s', '72', '75', '+7', '0%'), 1, true))
 print('Legacy skills header and single bonus value: PASS')
+
+-- Capped practice, wrapped saved training and stable deltas on unlock.
+S.previous_skills, S.previous_abilities, S.session_gains = {}, {}, {}
+S:start_skills()
+assert(S:parse_practice_table_header('Umiejetnosc Praktyka Teoria Premia Razem Cwiczenia'))
+assert(S:parse_practice_table_line('miecze                      45^      55'))
+assert(S:parse_practice_table_line('bronie drzewcowe            45^      55'))
+assert(S:parse_practice_table_line('maczugi                     45^      55                 197/407'))
+assert(S:parse_skill_line('dowodzenie: 75^'))
+assert(S:parse_cap_note('  ^ ograniczone obecnym maksimum (zmiana Specjalizacji albo fachu). Zapisane'))
+assert(S:parse_cap_note('  wyszkolenie zostaje i wroci, gdy znow bedziesz miec do niego prawo: miecze'))
+assert(S:parse_cap_note('  55, bronie drzewcowe 55, maczugi 52, dowodzenie 99.'))
+assert(S.skill_capture.skills.miecze.saved_value == 55)
+assert(S.skill_capture.skills.maczugi.saved_value == 52)
+assert(S.skill_capture.skills.maczugi.exercises == 197)
+assert(S.skill_capture.skills.dowodzenie.saved_value == 99)
+local capped_output = {}
+hecho = function(text) capped_output[#capped_output+1] = text end
+hechoLink = nil
+S:finish_skills()
+assert(table.concat(capped_output):gsub('#%x%x%x%x%x%x', ''):find('45/55', 1, true))
+S:start_skills()
+assert(S:parse_practice_table_line('miecze 55 55'))
+assert(S:parse_skill_line('dowodzenie: 99'))
+S:finish_skills()
+assert(next(S.session_gains) == nil)
+S:start_skills()
+assert(S:parse_skill_line('dowodzenie: 100'))
+S:finish_skills()
+assert(S.session_gains.dowodzenie == 1)
+print('Capped skills and unlock deltas: PASS')
