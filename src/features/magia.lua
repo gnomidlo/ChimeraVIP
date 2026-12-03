@@ -52,6 +52,8 @@ function M:format_item(item)
     return self.format(self:remaining(item))
 end
 function M:color(seconds)
+    if seconds<=0 then return p().lavender end
+    if seconds<=900 then return "#F08080" end
     if seconds<=3600 then return p().rose end
     if seconds<=10800 then return p().peach end
     if seconds<=43200 then return p().yellow end
@@ -109,7 +111,6 @@ function M:commit(owner,items)
     end
     self.data.owners[id]={name=owner.name,items=items,last_scan=now()}
     self:save()
-    self:render()
 end
 function M:clear_timeout()
     if self.response_timer then pcall(killTimer,self.response_timer) end
@@ -119,7 +120,7 @@ function M:timeout(seconds)
     self:clear_timeout()
     self.response_timer=tempTimer(seconds,function()
         M.response_timer=nil
-        if M.capture then M:finish_capture()
+        if M.capture then M.capture.invalidated=true; M:finish_capture()
         elseif M.current then
             note("Brak sekcji magii: "..M.current.name..". Zachowuje poprzednie dane.",p().yellow)
             M.current=nil
@@ -170,9 +171,9 @@ function M:next_task()
                 end
             end
             note("Skan zakonczony | "..table.concat(report," | "))
+            self:report()
         end
-        self:render()
-        return
+            return
     end
     self.current=task
     send(task.id=="@" and "efekty" or ("parozkaz "..task.id.." efekty"),false)
@@ -191,8 +192,8 @@ function M:scan()
         self.queue[#self.queue+1]={id=tostring(r.id),name=r.name,self=false}
         self.scanned_ids[#self.scanned_ids+1]=tostring(r.id)
     end
-    self:show_window()
     note("Skanuje "..(#retainers+1).." postaci.")
+    U.action_links({{"Przerwij","/magia przerwij"}})
     self:next_task()
     return true
 end
@@ -247,7 +248,6 @@ function M:on_destroyed(name)
     table.remove(selected.owner.items,selected.index)
     selected.owner.last_change=now()
     self:save()
-    self:render()
     local extra=#matches>1 and
         " (identyczne kopie: wybrano najkrotsza trwalosc; warto sprawdzic efekty)"
         or ""
@@ -278,7 +278,7 @@ function M:on_line(raw)
         end
         if not owner then return end
         self.capture={owner=owner,items={},names=0,queued=queued}
-        self:timeout(5)
+        if not self.current then self:timeout(5) end
         return
     end
     local capture=self.capture
@@ -295,7 +295,6 @@ function M:on_line(raw)
             capture.items[#capture.items+1]=capture.pending
             capture.pending=nil
         end
-        self:timeout(5)
         return
     end
     -- Na roznych profilach efekt moze miec 1-3 wciecia (takze tab).
@@ -305,10 +304,9 @@ function M:on_line(raw)
         and not name:match("^Rozsypie sie") then
         capture.names=capture.names+1
         capture.pending={name=U.trim(name)}
-        self:timeout(5)
         return
     end
-    if s:match("^%S") then self:finish_capture() end
+    if s:match("^%s*[^%s].-:%s*$") or s:match("^%S") then self:finish_capture() end
 end
 function M:rows()
     local rows,seen={},self:present()
@@ -349,16 +347,21 @@ function M:alarms_tick()
                 local sec=self:remaining(item)
                 -- 0 = osobny alarm dla "lada chwila"; nie tworzymy
                 -- fikcyjnego licznika do rozpadu.
-                local threshold=item.imminent and 0 or
-                    (sec>0 and (sec<=1800 and 30 or sec<=3600 and 60
-                    or sec<=10800 and 180) or nil)
+                local threshold=item.imminent and 0 or (sec<=0 and -1 or nil)
+                if not threshold then
+                    for _,minutes in ipairs({5,15,30,60,180}) do
+                        if sec<=minutes*60 and self.data["alarm_"..minutes]~=false then threshold=minutes;break end
+                    end
+                end
                 if threshold~=nil then
                     item.warned=item.warned or {}
                     if not item.warned[threshold] then
                         item.warned[threshold]=true
+                        if threshold>0 then for _,m in ipairs({5,15,30,60,180}) do if m>threshold then item.warned[m]=true end end end
+                        if self.data.sound and (threshold==5 or threshold==0) and type(playSoundFile)=="function" and self.data.sound_file then pcall(playSoundFile,self.data.sound_file) end
                         modified=true
                         note(owner.name..": "..item.name.." — "..self:format_item(item)..
-                            " (szacunek).",self:color(sec))
+                            " (szacunek).",item.imminent and "#FF6666" or self:color(sec))
                     end
                 end
             end
@@ -366,17 +369,77 @@ function M:alarms_tick()
     end
     if modified then self:save() end
 end
-function M:report()
+local function pad(value,width)
+    local n=0
+    for _ in tostring(value):gmatch("[^\128-\191]") do n=n+1 end
+    return value..string.rep(" ",math.max(0,width-n))
+end
+local function width(value)
+    local n=0
+    for _ in tostring(value):gmatch("[^\128-\191]") do n=n+1 end
+    return n
+end
+function M:report(mode)
     local rows=self:rows()
-    hecho("\n"..p().lavender.."MAGIA — WYPOSAZENIE ("..#rows..")")
-    if #rows==0 then hecho("\n  "..p().text_muted.."Brak danych. /magia sprawdz\n");return end
-    for _,r in ipairs(rows) do
-        hecho("\n  "..self:color(r.seconds)..self:format_item(r.item).."  "
-            ..p().text_muted..r.owner.."  "..p().text..r.item.name)
+    local limit=#rows
+    if mode~="full" and mode~="owners" then
+        limit=math.min(#rows,tonumber(self.data.limit) or 4)
+        while limit<#rows and rows[limit+1].seconds<=10800 do limit=limit+1 end
     end
-    hecho("\n"..p().text_muted.."Czasy przyblizone. /magia sprawdz | /magia okno\n")
+    if mode=="owners" then
+        table.sort(rows,function(a,b)
+            if a.id==b.id then return a.seconds<b.seconds end
+            if a.id=="@" then return true end
+            if b.id=="@" then return false end
+            return a.owner<b.owner or (a.owner==b.owner and a.id<b.id)
+        end)
+    end
+    local tw,ow=12,8
+    for _,r in ipairs(rows) do
+        tw=math.max(tw,width(self:format_item(r.item)))
+        ow=math.max(ow,width(r.id=="@" and "JA" or r.owner))
+    end
+    hecho("\n"..p().lavender.."✦ MAGIA · "..#rows.." przedmiotow\n"..p().text_muted..string.rep("─",60).."\n")
+    for i=1,limit do
+        local r=rows[i]
+        hecho("  "..(r.item.imminent and "#FF6666" or self:color(r.seconds))..
+            pad(self:format_item(r.item),tw).."  "..p().text_muted..
+            pad(r.id=="@" and "JA" or r.owner,ow).."  "..p().text..r.item.name.."\n")
+    end
+    if limit<#rows then hecho(p().text_muted.."  Pozostale: "..(#rows-limit).." przedmiotow\n") end
+    local oldest,missing=nil,{}
+    local present=self:present()
+    for id in pairs(present) do
+        local o=self.data.owners[id]
+        if o and o.last_scan then oldest=math.min(oldest or o.last_scan,o.last_scan)
+        else missing[#missing+1]=id=="@" and "JA" or id end
+    end
+    hecho(p().text_muted.."  Najstarszy skan: "..(oldest and os.date("%d.%m %H:%M",oldest) or "brak").." | Czasy przyblizone\n")
+    if #missing>0 then hecho(p().yellow.."  Brak odczytu: "..table.concat(missing,", ").."\n") end
+    U.action_links({{mode=="full" and "Skrocona" or "Pelna lista",mode=="full" and "/magia" or "/magia pelna"},
+        {"Odswiez","/magia sprawdz"},{"Wg wlasciciela","/magia druzyna"},{"Ustawienia","/magia ustawienia"}})
+end
+function M:settings()
+    hecho("\n"..p().lavender.."✦ MAGIA · USTAWIENIA\n")
+    U.action_links({{"Alarmy: "..(self.data.alarms and "WLACZONE" or "WYLACZONE"),"/magia alarmy"}})
+    local actions={}
+    for _,m in ipairs({180,60,30,15,5}) do
+        actions[#actions+1]={m.."m: "..(self.data["alarm_"..m]~=false and "ON" or "OFF"),"/magia prog "..m}
+    end
+    U.action_links(actions)
+    hecho(p().text_muted.."  Liczba pozycji w skrocie: "..(self.data.limit or 4).."\n")
+    U.action_links({{"2","/magia limit 2"},{"4","/magia limit 4"},{"6","/magia limit 6"},{"8","/magia limit 8"},{"Powrot","/magia"}})
+end
+function M:cancel()
+    self:clear_timeout()
+    self.capture=nil;self.current=nil;self.queue=nil;self.scan_active=false
+    note("Skan przerwany. Zachowano ostatnie poprawne dane.",p().yellow)
 end
 function M:cleanup()
+    if self.win then pcall(function() self.win:hide() end) end
+    if type(hideWindow)=="function" then pcall(hideWindow,"ChimeraVIP_Magia") end
+    if self._resize_timer then pcall(killTimer,self._resize_timer);self._resize_timer=nil end
+    self.win=nil
     U.clear_triggers(self);U.clear_aliases(self)
     for _,id in pairs(self.handlers or {}) do pcall(killAnonymousEventHandler,id) end
     self.handlers={}
@@ -391,10 +454,17 @@ M.trigger_ids[1]=tempRegexTrigger("^.*$",function() M:on_line(line or matches[1]
 M.alias_ids[1]=tempAlias("^/magia(?:\\s+(.*))?\\s*$",function()
     local arg=U.normalize(matches[2] or "")
     if arg=="sprawdz" then M:scan()
-    elseif arg=="okno" then M:show_window()
-    elseif arg=="pelny" or arg=="full" then M:set_mode("full")
-    elseif arg=="kompakt" then M:set_mode("compact")
-    elseif arg=="ukryj" then M:hide_window()
+    elseif arg=="pelna" or arg=="pelny" or arg=="full" then M:report("full")
+    elseif arg=="druzyna" then M:report("owners")
+    elseif arg=="przerwij" then M:cancel()
+    elseif arg=="ustawienia" then M:settings()
+    elseif arg:match("^prog %d+$") then
+        local m=tonumber(arg:match("%d+"))
+        if m==5 or m==15 or m==30 or m==60 or m==180 then local k="alarm_"..m; M.data[k]=M.data[k]==false;M:save() end
+        M:settings()
+    elseif arg:match("^limit %d+$") then
+        local n=tonumber(arg:match("%d+")); if n==2 or n==4 or n==6 or n==8 then M.data.limit=n;M:save() end
+        M:settings()
     elseif arg=="alarmy" then
         M.data.alarms=not M.data.alarms
         M:save();note("Alarmy "..(M.data.alarms and "wlaczone" or "wylaczone"))
@@ -406,9 +476,9 @@ U.replace_handler(M,"disconnect","sysDisconnectionEvent",function()
 end)
 U.replace_handler(M,"exit","sysExitEvent",function()
     M:save()
-    if M.win and type(saveWindowLayout)=="function" then pcall(saveWindowLayout) end
+
 end)
-M.tick=tempTimer(30,function() M:alarms_tick();M:render() end,true)
+M.tick=tempTimer(30,function() M:alarms_tick() end,true)
 if C.help and type(C.help.register)=="function" then
     C.help:register("magia",{
         title="MAGIA — WYPOSAZENIE",
@@ -416,8 +486,8 @@ if C.help and type(C.help.register)=="function" then
             "Skan kolejno sprawdza efekty postaci i obecnych pacholkow po ID.",
             "Licznik uzywa czasu zegarowego; zachowanie offline nie jest potwierdzone."},
         commands={{"/magia","raport"},{" /magia sprawdz","skan druzyny"},
-            {"/magia okno","pokaz okno"},{" /magia pelny","pelne okno"},
-            {"/magia kompakt","widok skrocony"},{" /magia alarmy","przelacz alarmy"}},
+            {"/magia pelna","pelna lista"},{"/magia druzyna","wg wlasciciela"},
+            {"/magia przerwij","przerwij skan"},{"/magia ustawienia","ustawienia"}},
     })
 end
 return M

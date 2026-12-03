@@ -192,133 +192,14 @@ M:alarms_tick()
 local one_warning=table.concat(printed)
 assert(one_warning:find("lada chwila",1,true),"imminent alarm should name urgency")
 
--- UI smoke test: native UserWindow owns nested Geyser labels and ScrollBox.
-local function widget()
-    local item={visible=false}
-    function item:show() self.visible=true end
-    function item:hide() self.visible=false end
-    function item:raise() self.z_raise=(self.z_raise or 0)+1 end
-    function item:lower() self.z_lower=(self.z_lower or 0)+1 end
-    function item:setColor(bg) self.native_bg=bg end
-    function item:move(x,y) self.x=x;self.y=y end
-    function item:resize(w,h) self.width=w;self.height=h end
-    function item:delete() self.deleted=true end
-    function item:setStyleSheet(v) self.css=v end
-    function item:setClickCallback(fn) self.click=fn end
-    function item:echo(v) self.text=v end
-    function item:setToolTip(v) self.tip=v end
-    return item
-end
-Geyser={
-    UserWindow={new=function(_,props)
-        local o=widget();o.native=true;o.props=props;return o
-    end},
-    Label={new=function(_,props,parent)
-        assert(parent,"label must be inside UserWindow or ScrollBox")
-        local o=widget()
-        o.props=props
-        return o
-    end},
-    ScrollBox={new=function(_,props,parent)
-        assert(parent and parent.native,"scrollbox must be inside UserWindow")
-        return widget()
-    end},
-}
-assert(loadfile("src/features/magia_window.lua"))
-dofile("src/features/magia_window.lua")
-assert(M:show_window() and M.win.native)
-assert(M.win.props.autoDock==false and M.win.props.restoreLayout==true)
-assert(M.win.visible and M.data.mode=="compact")
-display=M:display_rows()
-local found_self=false
-for _,row in ipairs(display) do
-    if row.kind=="item" and row.row.id=="@" then found_self=true end
-end
-assert(found_self,"compact window must include own magic even with urgent retainer items")
-assert(M.header.text:find("MAGIA",1,true))
-assert(M.name_labels[1].text:find("<div",1,true),"item name has its own label")
-assert(M.time_labels[1].props.x=="-107px","time column pinned to right")
-assert(M.time_labels[1].props.width=="90px","compact time width must fit lada chwila")
-assert(M.name_labels[1].props.width=="-120px","name takes freed time-column space")
-assert(M.window_bg==nil,"full UserWindow overlay must not cover all rows")
-assert(M.win.native_bg=="#101216","native window has a themed background")
-assert(M.body_bg and M.body_bg.css:find("#171A21",1,true),
-    "unused scroll-area space should be colored")
-assert(not M.body_bg.visible,"filler hidden when 4 item rows fill compact viewport")
-assert(M.row_labels[1].visible and M.name_labels[1].visible
-    and M.time_labels[1].visible,"labels must actually be shown, not just echoed")
-assert((M.name_labels[1].z_raise or 0)>0 and (M.time_labels[1].z_raise or 0)>0,
-    "text labels explicitly raised above row background")
-assert(M.row_labels[1].props.width=="-16px",
-    "Geyser uses negative pixel width to anchor to right edge")
-assert(M.footer and M.footer.visible and M.footer.text:find("przedm.",1,true),
-    "bottom area must show scan status and item count")
-assert(#background_calls>=1 and background_calls[1].name=="ChimeraVIP_Magia",
-    "set the native UserWindow background, never the main console")
-assert(M.header.css:find("border%-left"),"thin accent stripe")
-assert(M.body and #M.row_labels==4,"compact view should list 4 urgent items")
-M:set_mode("full")
-assert(M.data.mode=="full" and #M.row_labels>=17)
-assert(M:display_rows()[1].title=="TWOJA POSTAC")
-local original=M.win
-M._window_design=4 -- upgrade in a running Mudlet keeps native dock
-assert(M:show_window() and M.win==original and M._window_design==5)
--- Resize must re-truncate the name FROM THE END while the rightmost
--- lifetime label retains its full value, even in narrow windows.
-assert(M.name_char_limit(235)<M.name_char_limit(630))
-local resizing=events["sysUserWindowResizeEvent"]
-assert(type(resizing)=="function")
-M:set_mode("compact")
-local time_before=M.time_labels[1].text
-resizing("sysUserWindowResizeEvent",250,235,"ChimeraVIP_Magia")
-local callback=timers[M._resize_timer].callback
-callback()
-assert(M._window_width==235 and M._window_height==250)
-assert(M.time_labels[1].text==time_before,"time label must not be truncated")
-assert(M.name_labels[1].text:find("runiczn",1,true)
-    or M.name_labels[1].text:find("zakork",1,true),
-    "keep beginning of item name on shrink")
-resizing("sysUserWindowResizeEvent",250,630,"ChimeraVIP_Magia")
-timers[M._resize_timer].callback()
-assert(M._window_width==630 and M.time_labels[1].text==time_before)
--- When the user makes the UserWindow taller, the filler begins BELOW rows:
--- it must never be a fullscreen overlay across the actual item texts.
-resizing("sysUserWindowResizeEvent",550,630,"ChimeraVIP_Magia")
-timers[M._resize_timer].callback()
-assert(M.body_bg.visible)
-assert(M.body_bg.y=="192px","filler must start after 4 compact rows")
-assert(M.body_bg.height=="287px","filler covers only the remaining viewport")
-assert((M.body_bg.z_lower or 0)>0,"filler should be below row widgets")
-assert(M.name_labels[1].visible and M.time_labels[1].visible)
-resizing("sysUserWindowResizeEvent",250,630,"ChimeraVIP_Magia")
-timers[M._resize_timer].callback()
-assert(not M.body_bg.visible,"no unnecessary filler once rows fill viewport")
-
--- Compact mode prioritizes global urgency: do not reserve an item row for
--- JA when all four soonest-to-expire objects belong to other people.
-local saved={}
-for _,item in ipairs(M.data.owners["@"].items) do
-    saved[#saved+1]={item=item,expiry=item.expiry,imminent=item.imminent}
-    item.imminent=false
-    item.expiry=os.time()+40*3600
-end
-local compact=M:display_rows()
-assert(#compact==4)
-local last=-math.huge
-for i,entry in ipairs(compact) do
-    assert(entry.kind=="item")
-    assert(entry.row.id~="@","do not reserve a slot for non-urgent JA")
-    assert(entry.row.seconds>=last,"compact view is globally ascending by expiry")
-    last=entry.row.seconds
-end
-assert(compact[1].row.item.imminent,"imminent should be shown first")
-assert(compact[1].row.id=="npc-1")
-for _,v in ipairs(saved) do
-    v.item.expiry=v.expiry
-    v.item.imminent=v.imminent
-end
-M:hide_window()
-assert(not M.win.visible)
+-- Console-only reports and links.
+local links={}
+function echoLink(label) links[#links+1]=label end
+M:report()
+assert(links[1]=="[Pelna lista]")
+assert(table.concat(printed):find("Pozostale:",1,true))
+M:report("full")
+assert(table.concat(printed):find("runiczna rycerska zbroja plytowa",1,true))
 -- Server-confirmed disintegration (capitalized nominative) must immediately
 -- remove a UNIQUE tracked item, save/update widgets, and leave others intact.
 local before_death=#M:rows()
@@ -389,22 +270,16 @@ M.data.owners={
         {name="okragla poswiecona tarcza",expiry=stamp+29*3600},
         {name="runiczna rycerska zbroja plytowa",expiry=stamp+29*3600}}},
 }
-M.data.mode="compact"
 assert(#M:rows()==10)
-assert(M:show_window())
-assert(#M:display_rows()==4 and M:display_rows()[1].row.owner=="Uzzarna")
-assert(M.name_labels[1].visible and M.time_labels[1].visible)
-assert(M.name_labels[1].text:find("matowy pierscien",1,true))
-assert(M.time_labels[1].text:find("~3h",1,true))
-M:set_mode("full")
-assert(#M:display_rows()==13,"3 owners + 10 magic items")
-for i,row in ipairs(M:display_rows()) do
-    assert(M.row_labels[i].visible,"full row must be visible: "..i)
-    if row.kind=="item" then
-        assert(M.name_labels[i].visible and M.time_labels[i].visible,
-            "full item contents must be above background: "..i)
-    end
-end
-assert(M.footer.visible and M.footer.text:find("10 przedm.",1,true))
-
+M:report()
+M:report("full")
+assert(M:scan())
+local deadline=M.response_timer
+M:on_line("Magiczne przedmioty, ktore masz na sobie:")
+M:on_line("  niedokonczony przedmiot")
+assert(M.response_timer==deadline,"hard deadline must not be extended")
+timers[deadline].callback()
+assert(M.current.id=="npc-1")
+M:cancel()
+assert(not M.current and not M.queue and not M.capture)
 print("Magia tests: PASS")
