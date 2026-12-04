@@ -116,85 +116,85 @@ function M:clear_timeout()
     if self.response_timer then pcall(killTimer,self.response_timer) end
     self.response_timer=nil
 end
-function M:timeout(seconds)
-    self:clear_timeout()
-    self.response_timer=tempTimer(seconds,function()
-        M.response_timer=nil
-        if M.capture then M.capture.invalidated=true; M:finish_capture()
-        elseif M.current then
-            note("Brak sekcji magii: "..M.current.name..". Zachowuje poprzednie dane.",p().yellow)
-            M.current=nil
-            M:next_task()
-        end
-    end)
-end
+-- Only familiar effect sections count as evidence that the game answered.
+local effects_headers={
+    ["specjalizacje:"]=true,["kamienie milowe:"]=true,
+    ["zmienione umiejetnosci:"]=true,["kradziez zycia:"]=true,
+}
+
 function M:finish_capture()
     local c=self.capture
     if not c then return end
     self.capture=nil
     self:clear_timeout()
-    local valid=c.names==#c.items
-    if c.invalidated then
-        -- Przedmiot rozpadl sie podczas odczytu. Nie mozemy zapisac
-        -- migawki, ktora moglaby go ponownie dodac do bazy.
-        note("Wyposazenie "..c.owner.name.." zmienilo sie podczas odczytu. "..
-            "Zachowuje aktualny stan; sprawdz ponownie /magia sprawdz.",p().yellow)
-    elseif valid then
+    if not c.invalidated and c.names==#c.items then
         self:commit(c.owner,c.items)
     else
-        note("Niepelna odpowiedz "..c.owner.name.." — nie zmieniam zapisanych przedmiotow.",p().yellow)
-    end
-    if self.current and c.queued then
-        self.current=nil
-        self:next_task()
-    elseif self.current then
-        -- Niezalezna odpowiedz 'efekty' gracza nie moze anulowac
-        -- oczekujacego rozkazu skierowanego do pacholka.
-        self:timeout(8)
+        note("Niepelna lub zmieniona odpowiedz "..c.owner.name.." — zachowuje ostatni odczyt.",p().yellow)
     end
 end
-function M:next_task()
-    if self.capture or self.current then return end
-    local task=self.queue and table.remove(self.queue,1)
-    if not task then
-        self.queue=nil
-        if self.scan_active then
-            self.scan_active=false
-            local report={}
-            for _,id in ipairs(self.scanned_ids or {}) do
-                local row=self.data.owners[id]
-                local label=id=="@" and "JA" or (row and row.name or id)
-                if not row or (row.last_scan or 0)<(self.scan_started or 0) then
-                    report[#report+1]=label..": brak nowego odczytu"
-                else
-                    report[#report+1]=label..": "..#(row.items or {}).." szt."
-                end
-            end
-            note("Skan zakonczony | "..table.concat(report," | "))
-            self:report()
+
+function M:close_block()
+    local batch=self.batch
+    local block=batch and batch.block
+    if not block then return end
+    batch.block=nil
+    local c=block.magic
+    if block.invalidated then return end
+    if c and not c.invalidated and c.names==#c.items then
+        batch.results[block.owner.id]=c.items
+    elseif not c and block.saw_effect_line then
+        batch.results[block.owner.id]={}
+    end
+end
+
+function M:finish_batch()
+    local batch=self.batch
+    if not batch then return end
+    self.batch=nil
+    self:clear_timeout()
+    local report={}
+    local all_markers=batch.markers==#batch.owners-1 and not batch.out_of_order
+    for _,owner in ipairs(batch.owners) do
+        local items=batch.results[owner.id]
+        local label=owner.self and "JA" or owner.name
+        if items and (owner.self or all_markers) then
+            self:commit(owner,items)
+            report[#report+1]=label..": "..#items.." szt."
+        else
+            report[#report+1]=label..": brak pewnego odczytu"
         end
-            return
     end
-    self.current=task
-    send(task.id=="@" and "efekty" or ("parozkaz "..task.id.." efekty"),false)
-    self:timeout(12)
+    note("Skan zakonczony | "..table.concat(report," | "))
+    self:report()
 end
+
 function M:scan()
-    if self.current or self.capture or self.queue then
-        note("Skan juz trwa.",p().yellow);return false
+    if self.batch then note("Skan juz trwa.",p().yellow);return false end
+    if self.capture then self.capture=nil;self:clear_timeout() end
+    local own={id="@",name=self:self_name(),self=true}
+    local batch={owners={own},index={},markers=0,last_index=1,results={},block={owner=own}}
+    local commands={"efekty"}
+    local seen={}
+    for _,r in ipairs(self:retainers()) do
+        local id=tostring(r.id or "")
+        local key=U.normalize(r.name)
+        if id~="" and key~="" and not seen[id] and not batch.index[key] then
+            seen[id]=true
+            local owner={id=id,name=r.name}
+            batch.owners[#batch.owners+1]=owner
+            batch.index[key]=#batch.owners
+            commands[#commands+1]="parozkaz "..id.." cechy"
+            commands[#commands+1]="parozkaz "..id.." efekty"
+        end
     end
-    local retainers=self:retainers()
-    self.scan_started=now()
-    self.scan_active=true
-    self.scanned_ids={"@"}
-    self.queue={{id="@",name=self:self_name(),self=true}}
-    for _,r in ipairs(retainers) do
-        self.queue[#self.queue+1]={id=tostring(r.id),name=r.name,self=false}
-        self.scanned_ids[#self.scanned_ids+1]=tostring(r.id)
-    end
-    note("Skanuje "..(#retainers+1).." postaci.")
+    self.batch=batch
+    self.response_timer=tempTimer(12,function()
+        if M.batch==batch then M:finish_batch() end
+    end)
+    note("Skanuje "..#batch.owners.." postaci.")
     U.action_links({{"Przerwij","/magia przerwij"}})
-    self:next_task()
+    for _,command in ipairs(commands) do send(command,false) end
     return true
 end
 -- Gra potwierdza zniszczenie, a nie tylko przewidywany termin.
@@ -245,6 +245,11 @@ function M:on_destroyed(name)
         self.capture.invalidated=true
     end
 
+    if self.batch then
+        self.batch.results[selected.id]=nil
+        local block=self.batch.block
+        if block and block.owner.id==selected.id then block.invalidated=true end
+    end
     table.remove(selected.owner.items,selected.index)
     selected.owner.last_change=now()
     self:save()
@@ -256,57 +261,103 @@ function M:on_destroyed(name)
     return true
 end
 
-function M:on_line(raw)
-    local s=tostring(raw or ""):gsub("\r$","")
-    local destroyed=s:match("^%s*(.-)%s+rozpada sie w pyl!%s*$")
-    if destroyed and destroyed~="" then
-        self:on_destroyed(destroyed)
-        return
-    end
-    -- Wlasne efekty moga przyjsc rowniez bez /magia sprawdz.
-    -- Rozpoznawaj naglowek niezaleznie od poprzedzajacych bialych znakow.
-    local possessive=s:match("^%s*Magiczne przedmioty, ktore (%a+) na sobie:%s*$")
-    if possessive=="masz" or possessive=="ma" then
-        if self.capture then self:finish_capture() end
-        local owner,queued
-        if possessive=="masz" then
-            owner={id="@",name=self:self_name(),self=true}
-            queued=self.current and self.current.self or false
-        elseif self.current and not self.current.self then
-            owner=self.current
-            queued=true
-        end
-        if not owner then return end
-        self.capture={owner=owner,items={},names=0,queued=queued}
-        if not self.current then self:timeout(5) end
-        return
-    end
-    local capture=self.capture
-    if not capture then return end
+local function consume_magic(self,c,s)
     local duration=s:match("^%s*Rozsypie sie w pyl za okolo (.+)%.%s*$")
     local imminent=s:match("^%s*Rozsypie sie w pyl lada chwila%.%s*$")~=nil
     if duration or imminent then
         local seconds=duration and self.parse_duration(duration) or nil
-        if capture.pending and (seconds or imminent) then
-            capture.pending.imminent=imminent
-            capture.pending.seconds=seconds
-            capture.pending.expiry=seconds and (now()+seconds) or nil
-            capture.pending.observed=now()
-            capture.items[#capture.items+1]=capture.pending
-            capture.pending=nil
+        if c.pending and (seconds or imminent) then
+            c.pending.imminent=imminent
+            c.pending.seconds=seconds
+            c.pending.expiry=seconds and (now()+seconds) or nil
+            c.pending.observed=now()
+            c.items[#c.items+1]=c.pending
+            c.pending=nil
+        end
+        return true
+    end
+    local indent,name=s:match("^(%s+)(%S.-)%s*$")
+    if name and #indent<=3 and not name:match("^Dzialanie:")
+        and not name:match("^Rozsypie sie") and not name:match(":$") then
+        c.names=c.names+1
+        c.pending={name=U.trim(name)}
+        return true
+    end
+    return false
+end
+
+function M:on_batch_line(s,possessive,prompt)
+    local batch=self.batch
+    local block=batch.block
+    local label,traits=s:match("^%s*(.-) jest (.-)%.%s*$")
+    -- Unlike combat chatter, the cechy reply has six descriptive traits
+    -- (the final pair is joined by 'i'). Only expected names are accepted.
+    local idx=label and traits:match("^[^,]+,[^,]+,[^,]+,[^,]+,[^,]+ i [^,]+$") and batch.index[U.normalize(label)]
+    if idx then
+        if idx<=batch.last_index then return end
+        if idx~=batch.last_index+1 then batch.out_of_order=true end
+        self:close_block()
+        batch.last_index=idx
+        batch.markers=batch.markers+1
+        batch.block={owner=batch.owners[idx]}
+        return
+    end
+    if not block then return end
+    local header=U.normalize(s)
+    if prompt then
+        -- A prompt after the cechy reply alone is not an effects result.
+        if block.magic or block.saw_effect_line then
+            self:close_block()
+            if batch.last_index==#batch.owners then self:finish_batch() end
         end
         return
     end
-    -- Na roznych profilach efekt moze miec 1-3 wciecia (takze tab).
-    -- Klucze opisu nie sa przedmiotami, a kazdy przedmiot wymaga czasu.
-    local indent,name=s:match("^(%s+)(%S.-)%s*$")
-    if name and #indent<=3 and not name:match("^Dzialanie:")
-        and not name:match("^Rozsypie sie") then
-        capture.names=capture.names+1
-        capture.pending={name=U.trim(name)}
+    if possessive then
+        if (possessive=="masz")~=(not not block.owner.self) or block.magic then return end
+        block.magic={items={},names=0}
+        block.in_magic=true
         return
     end
-    if s:match("^%s*[^%s].-:%s*$") or s:match("^%S") then self:finish_capture() end
+    if effects_headers[header] then
+        if block.in_magic then
+            self:close_block()
+            if batch.last_index==#batch.owners then self:finish_batch() end
+        else
+            block.in_effects=true
+        end
+        return
+    end
+    if block.in_magic then
+        consume_magic(self,block.magic,s)
+    elseif block.in_effects and s:match("^%s+%S") then
+        block.saw_effect_line=true
+    end
+end
+
+function M:on_line(raw,prompt)
+    local s=tostring(raw or ""):gsub("\r$","")
+    local destroyed=s:match("^%s*(.-)%s+rozpada sie w pyl!%s*$")
+    if destroyed and destroyed~="" then self:on_destroyed(destroyed);return end
+    local possessive=s:match("^%s*Magiczne przedmioty, ktore (%a+) na sobie:%s*$")
+    if possessive~="masz" and possessive~="ma" then possessive=nil end
+    if self.batch then self:on_batch_line(s,possessive,prompt);return end
+
+    if possessive=="masz" then
+        if self.capture then self:finish_capture() end
+        self.capture={owner={id="@",name=self:self_name(),self=true},items={},names=0}
+        local capture=self.capture
+        self.response_timer=tempTimer(5,function()
+            if M.capture==capture then M.capture=nil;M.response_timer=nil end
+        end)
+        return
+    end
+    local c=self.capture
+    if not c then return end
+    if prompt or effects_headers[U.normalize(s)] then
+        self:finish_capture()
+    else
+        consume_magic(self,c,s)
+    end
 end
 function M:rows()
     local rows,seen={},self:present()
@@ -432,7 +483,7 @@ function M:settings()
 end
 function M:cancel()
     self:clear_timeout()
-    self.capture=nil;self.current=nil;self.queue=nil;self.scan_active=false
+    self.capture=nil;self.batch=nil
     note("Skan przerwany. Zachowano ostatnie poprawne dane.",p().yellow)
 end
 function M:cleanup()
@@ -445,12 +496,11 @@ function M:cleanup()
     self.handlers={}
     if self.tick then pcall(killTimer,self.tick) end;self.tick=nil
     self:clear_timeout()
-    self.capture=nil;self.current=nil;self.queue=nil
-    self.scan_active=false
+    self.capture=nil;self.batch=nil
 end
 M:cleanup()
 if not M.loaded then M:load_data();M.loaded=true end
-M.trigger_ids[1]=tempRegexTrigger("^.*$",function() M:on_line(line or matches[1] or "") end)
+M.trigger_ids[1]=tempRegexTrigger("^.*$",function() M:on_line(line or matches[1] or "",type(isPrompt)=="function" and isPrompt()) end)
 M.alias_ids[1]=tempAlias("^/magia(?:\\s+(.*))?\\s*$",function()
     local arg=U.normalize(matches[2] or "")
     if arg=="sprawdz" then M:scan()
@@ -471,8 +521,7 @@ M.alias_ids[1]=tempAlias("^/magia(?:\\s+(.*))?\\s*$",function()
     else M:report() end
 end)
 U.replace_handler(M,"disconnect","sysDisconnectionEvent",function()
-    M:clear_timeout();M.capture=nil;M.current=nil;M.queue=nil
-    M.scan_active=false
+    M:clear_timeout();M.capture=nil;M.batch=nil
 end)
 U.replace_handler(M,"exit","sysExitEvent",function()
     M:save()

@@ -11,7 +11,8 @@ end
 function killTimer(id) timers[id]=nil end
 function tempRegexTrigger() return 1 end
 function killTrigger() end
-function tempAlias() return 1 end
+local run_alias
+function tempAlias(_, callback) run_alias=callback;return 1 end
 function killAlias() end
 local events={}
 function registerAnonymousEventHandler(name,callback)
@@ -48,8 +49,12 @@ assert(M.parse_duration("15 minut")==900)
 assert(M.parse_duration("bez terminu")==nil)
 assert(M.format(25*3600)=="~25h")
 
-assert(M:scan())
+matches={[2]="sprawdz"}
+run_alias()
+assert(M.batch)
 assert(sent[1]=="efekty","start from own effects")
+assert(table.concat(sent,";")=="efekty;parozkaz npc-1 cechy;parozkaz npc-1 efekty;parozkaz npc-2 cechy;parozkaz npc-2 efekty",
+    "all commands must be sent before the first reply")
 local function parse_lines(lines)
     for _,s in ipairs(lines) do M:on_line(s) end
 end
@@ -64,9 +69,9 @@ parse_lines({
     "   Rozsypie sie w pyl za okolo 1 godzine.",
     "Kradziez zycia:",
 })
-assert(#M.data.owners["@"].items==2)
-assert(sent[2]=="parozkaz npc-1 efekty","first retainer by GMCP ID")
+assert(#M.batch.results["@"]==2)
 parse_lines({
+    "Zathrica jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.",
     "Magiczne przedmioty, ktore ma na sobie:",
     "  dlugi zaostrzony kord",
     "   Dzialanie: nie potrafisz rozpoznac mocy.",
@@ -79,21 +84,23 @@ parse_lines({
     "   Rozsypie sie w pyl za okolo 16 godzin.",
     "Kradziez zycia:",
 })
-assert(#M.data.owners["npc-1"].items==3,"do not collapse duplicate rings")
-assert(M.data.owners["npc-1"].items[2].expiry~=M.data.owners["npc-1"].items[3].expiry)
-assert(sent[3]=="parozkaz npc-2 efekty")
+assert(#M.batch.results["npc-1"]==3,"do not collapse duplicate rings")
+assert(M.batch.results["npc-1"][2].expiry~=M.batch.results["npc-1"][3].expiry)
 parse_lines({
+    "Uzzarnia jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.",
     "Magiczne przedmioty, ktore ma na sobie:",
     "  okragla poswiecona tarcza",
     "   Rozsypie sie w pyl za okolo 35 godzin.",
     "Kradziez zycia:",
 })
 assert(#M.data.owners["npc-2"].items==1)
-assert(M.queue==nil and M.current==nil)
+assert(M.batch==nil)
 assert(#M:rows()==6)
 -- Partial response does not erase complete snapshot.
-M.current={id="npc-2",name="Uzzarnia",self=false}
+assert(M:scan())
 parse_lines({
+    "Zathrica jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.",
+    "Uzzarnia jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.",
     "Magiczne przedmioty, ktore ma na sobie:",
     "  okragla poswiecona tarcza",
     "  matowy pierscien",
@@ -133,13 +140,13 @@ parse_lines({
     "    Rozsypie sie w pyl lada chwila.",
     "Kradziez zycia:",
 })
-assert(#M.data.owners["@"].items==4,"all 4 own items including two imminent")
-assert(M.data.owners["@"].items[2].imminent)
-assert(M.data.owners["@"].items[4].imminent)
-assert(M:format_item(M.data.owners["@"].items[2])=="lada chwila")
-assert(M:remaining(M.data.owners["@"].items[2])==0)
-assert(sent[#sent]=="parozkaz npc-1 efekty")
+assert(#M.batch.results["@"]==4,"all 4 own items including two imminent")
+assert(M.batch.results["@"][2].imminent)
+assert(M.batch.results["@"][4].imminent)
+assert(M:format_item(M.batch.results["@"][2])=="lada chwila")
+assert(M:remaining(M.batch.results["@"][2])==0)
 parse_lines({
+    "Zathrica jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.",
     "Specjalizacje:",
     "Magiczne przedmioty, ktore ma na sobie:",
     "  dlugi zaostrzony kord",
@@ -156,9 +163,9 @@ parse_lines({
     "    Rozsypie sie w pyl za okolo 15 godzin.",
     "Kradziez zycia:",
 })
-assert(#M.data.owners["npc-1"].items==4)
-assert(sent[#sent]=="parozkaz npc-2 efekty")
+assert(#M.batch.results["npc-1"]==4)
 parse_lines({
+    "Uzzarnia jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.",
     "Magiczne przedmioty, ktore ma na sobie:",
     "  runiczna dziobata przylbica",
     "    Dzialanie: nie potrafisz rozpoznac mocy.",
@@ -179,7 +186,7 @@ parse_lines({
 })
 assert(#M.data.owners["npc-2"].items==6,"all six with duplicate rings")
 assert(#M:rows()==14,"4+4+6 should be retained after complete scan")
-assert(M.queue==nil and M.current==nil)
+assert(M.batch==nil)
 for i=previous_output+1,#printed do
     assert(not printed[i]:find("Niepelna odpowiedz",1,true),
         "complete results with imminent items must not be treated as incomplete")
@@ -279,7 +286,52 @@ M:on_line("Magiczne przedmioty, ktore masz na sobie:")
 M:on_line("  niedokonczony przedmiot")
 assert(M.response_timer==deadline,"hard deadline must not be extended")
 timers[deadline].callback()
-assert(M.current.id=="npc-1")
+assert(M.batch==nil,"hard deadline closes the entire batch")
 M:cancel()
-assert(not M.current and not M.queue and not M.capture)
+assert(not M.batch and not M.capture)
+-- Real output shape: Xochitl and Isskana answer with no magic section.
+local isskana="Isskana jest silna, sprawna, wytrzymala, ograniczona, niewyksztalcona i zdecydowana."
+local chasstana="Chasstana jest slaba, sprawna, dobrze zbudowana, inteligentna, wyksztalcona i zdecydowana."
+chimera_vip.xp_tracker={get_present_retainers=function()
+    return {{id="npc-1",name="Isskana"},{id="npc-2",name="Chasstana"}}
+end}
+assert(M:scan())
+local batch_timer=M.response_timer
+parse_lines({"Specjalizacje:","  Strateg: doktryna.","Kamienie Milowe:","  Niezlomny Umysl (IV): odpornosc.",isskana})
+M:on_line(">",true) -- prompt for cechy cannot mean zero
+assert(M.batch.block.owner.name=="Isskana" and not M.batch.results["npc-1"])
+parse_lines({"Specjalizacje:","  specjalizacja: porzadek.","Zmienione umiejetnosci:","  maczugi wyraznie wiecej",chasstana,
+    "Specjalizacje:","  specjalizacja: opieka.","Zmienione umiejetnosci:","  maczugi troche wiecej",
+    "Magiczne przedmioty, ktore ma na sobie:","  matowy pierscien","    Dzialanie: nie potrafisz rozpoznac mocy.",
+    "    Rozsypie sie w pyl za okolo 3 godziny.","Kradziez zycia:"})
+assert(M.batch==nil and not timers[batch_timer],"finish without waiting for deadline")
+assert(#M.data.owners["@"].items==0 and #M.data.owners["npc-1"].items==0)
+assert(#M.data.owners["npc-2"].items==1 and M.data.owners["npc-2"].items[1].seconds==10800)
+
+-- A response with no magic and a prompt positively completes the last slot.
+assert(M:scan())
+parse_lines({isskana,chasstana,"Specjalizacje:","  specjalizacja: opieka."})
+M:on_line(">",true)
+assert(not M.batch and #M.data.owners["npc-2"].items==0)
+
+-- If a marker is lost, never replace either saved retainer snapshot.
+M.data.owners["npc-1"].items={{name="stary wpis"}}
+M.data.owners["npc-2"].items={{name="drugi stary wpis"}}
+assert(M:scan())
+parse_lines({isskana,"Specjalizacje:","  specjalizacja: opieka.","Magiczne przedmioty, ktore ma na sobie:",
+    "  nowy pierscien","    Rozsypie sie w pyl za okolo 3 godziny.","Kradziez zycia:"})
+timers[M.response_timer].callback()
+assert(M.data.owners["npc-1"].items[1].name=="stary wpis")
+assert(M.data.owners["npc-2"].items[1].name=="drugi stary wpis")
+
+-- No heading or body after the marker is not a verified empty response.
+assert(M:scan())
+parse_lines({isskana,chasstana})
+M:on_line(">",true)
+timers[M.response_timer].callback()
+assert(M.data.owners["npc-1"].items[1].name=="stary wpis")
+assert(M.data.owners["npc-2"].items[1].name=="drugi stary wpis")
+assert(M:scan())
+M:cancel()
+assert(not M.batch and not M.response_timer)
 print("Magia tests: PASS")
