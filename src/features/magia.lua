@@ -70,8 +70,10 @@ function M:retainers()
     return ok and type(list)=="table" and list or {}
 end
 function M:present()
-    local found={["@"]=true}
-    for _,r in ipairs(self:retainers()) do found[tostring(r.id)]=true end
+    local found={["@"]="JA"}
+    for _,r in ipairs(self:retainers()) do
+        found[tostring(r.id)]=U.trim(r.name)~="" and U.trim(r.name) or tostring(r.id)
+    end
     return found
 end
 function M:load_data()
@@ -188,6 +190,10 @@ function M:scan()
             commands[#commands+1]="parozkaz "..id.." efekty"
         end
     end
+    -- An empty final effects response may not have a usable Mudlet prompt.
+    -- Repeat the first named marker after all effects as an explicit boundary.
+    batch.tail=batch.owners[2]
+    if batch.tail then commands[#commands+1]="parozkaz "..batch.tail.id.." cechy" end
     self.batch=batch
     self.response_timer=tempTimer(12,function()
         if M.batch==batch then M:finish_batch() end
@@ -294,6 +300,12 @@ function M:on_batch_line(s,possessive,prompt)
     -- (the final pair is joined by 'i'). Only expected names are accepted.
     local idx=label and traits:match("^[^,]+,[^,]+,[^,]+,[^,]+,[^,]+ i [^,]+$") and batch.index[U.normalize(label)]
     if idx then
+        if batch.tail and idx==2 and batch.last_index==#batch.owners and
+            batch.markers==#batch.owners-1 and not batch.out_of_order then
+            self:close_block()
+            self:finish_batch()
+            return
+        end
         if idx<=batch.last_index then return end
         if idx~=batch.last_index+1 then batch.out_of_order=true end
         self:close_block()
@@ -308,7 +320,7 @@ function M:on_batch_line(s,possessive,prompt)
         -- A prompt after the cechy reply alone is not an effects result.
         if block.magic or block.saw_effect_line then
             self:close_block()
-            if batch.last_index==#batch.owners then self:finish_batch() end
+            if not batch.tail and batch.last_index==#batch.owners then self:finish_batch() end
         end
         return
     end
@@ -321,7 +333,7 @@ function M:on_batch_line(s,possessive,prompt)
     if effects_headers[header] then
         if block.in_magic then
             self:close_block()
-            if batch.last_index==#batch.owners then self:finish_batch() end
+            if not batch.tail and batch.last_index==#batch.owners then self:finish_batch() end
         else
             block.in_effects=true
         end
@@ -460,12 +472,13 @@ function M:report(mode)
     if limit<#rows then hecho(p().text_muted.."  Pozostale: "..(#rows-limit).." przedmiotow\n") end
     local oldest,missing=nil,{}
     local present=self:present()
-    for id in pairs(present) do
+    for id,label in pairs(present) do
         local o=self.data.owners[id]
         if o and o.last_scan then oldest=math.min(oldest or o.last_scan,o.last_scan)
-        else missing[#missing+1]=id=="@" and "JA" or id end
+        else missing[#missing+1]=label end
     end
     hecho(p().text_muted.."  Najstarszy skan: "..(oldest and os.date("%d.%m %H:%M",oldest) or "brak").." | Czasy przyblizone\n")
+    table.sort(missing)
     if #missing>0 then hecho(p().yellow.."  Brak odczytu: "..table.concat(missing,", ").."\n") end
     U.action_links({{mode=="full" and "Skrocona" or "Pelna lista",mode=="full" and "/magia" or "/magia pelna"},
         {"Odswiez","/magia sprawdz"},{"Wg wlasciciela","/magia druzyna"},{"Ustawienia","/magia ustawienia"}})

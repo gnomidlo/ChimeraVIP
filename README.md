@@ -391,7 +391,7 @@ Szczegółowy opis przejścia oraz zabezpieczeń: `docs/CHIMERA5_MIGRATION.md`.
 
 ### Magia — trwałość wyposażenia
 
-`/magia sprawdz` wysyła całą paczkę od razu: własne `efekty` i po `cechy` oraz `efekty` dla każdego obecnego pachołka (po GMCP ID). Imię z odpowiedzi na `cechy` identyfikuje kolejny blok. Odczyty bez pewnej odpowiedzi nie nadpisują zapisanych przedmiotów. Cała paczka ma jeden limit 12 sekund; pewny koniec odpowiedzi zamyka skan wcześniej. `/magia` wyświetla skrót w konsoli, `/magia pelna` pełny raport, `/magia druzyna` listę według właściciela, a `/magia przerwij` przerywa skan. `/magia alarmy` przełącza ostrzeżenia. Szczegóły ocenianych magicznych przedmiotów zawierają jeden dodatkowy wiersz `trwalosc` (oznaczenie MAGIA pozostaje w nagłówku).
+`/magia sprawdz` wysyła całą paczkę od razu: własne `efekty` i po `cechy` oraz `efekty` dla każdego obecnego pachołka (po GMCP ID). Imię z odpowiedzi na `cechy` identyfikuje kolejny blok. Na końcu paczki dodatkowe `cechy` pierwszego pachołka zamykają ostatnią odpowiedź nawet bez rozpoznanego promptu. Odczyty bez pewnej odpowiedzi nie nadpisują zapisanych przedmiotów. Cała paczka ma jeden limit 12 sekund; pewny koniec odpowiedzi zamyka skan wcześniej. `/magia` wyświetla skrót w konsoli, `/magia pelna` pełny raport, `/magia druzyna` listę według właściciela, a `/magia przerwij` przerywa skan. `/magia alarmy` przełącza ostrzeżenia. Szczegóły ocenianych magicznych przedmiotów zawierają jeden dodatkowy wiersz `trwalosc` (oznaczenie MAGIA pozostaje w nagłówku).
 
 Czasy `za okolo ...` są przybliżone; skrypt ich nie traktuje jako potwierdzenia zniszczenia. Do potwierdzenia pozostaje, czy rozpad postępuje po wylogowaniu.
 
