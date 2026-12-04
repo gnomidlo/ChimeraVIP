@@ -53,7 +53,7 @@ matches={[2]="sprawdz"}
 run_alias()
 assert(M.batch)
 assert(sent[1]=="efekty","start from own effects")
-assert(table.concat(sent,";")=="efekty;parozkaz npc-1 cechy;parozkaz npc-1 efekty;parozkaz npc-2 cechy;parozkaz npc-2 efekty",
+assert(table.concat(sent,";")=="efekty;parozkaz npc-1 cechy;parozkaz npc-1 efekty;parozkaz npc-2 cechy;parozkaz npc-2 efekty;parozkaz npc-1 cechy",
     "all commands must be sent before the first reply")
 local function parse_lines(lines)
     for _,s in ipairs(lines) do M:on_line(s) end
@@ -93,6 +93,7 @@ parse_lines({
     "   Rozsypie sie w pyl za okolo 35 godzin.",
     "Kradziez zycia:",
 })
+M:on_line("Zathrica jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.")
 assert(#M.data.owners["npc-2"].items==1)
 assert(M.batch==nil)
 assert(#M:rows()==6)
@@ -107,6 +108,7 @@ parse_lines({
     "   Rozsypie sie w pyl za okolo 15 godzin.",
     "Kradziez zycia:",
 })
+M:on_line("Zathrica jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.")
 assert(#M.data.owners["npc-2"].items==1,"incomplete data must not replace prior results")
 assert(M:shortest("@")~=nil)
 -- New compact view must include JA despite several urgent retainer items.
@@ -184,6 +186,7 @@ parse_lines({
     "    Rozsypie sie w pyl za okolo 29 godzin.",
     "Kradziez zycia:",
 })
+M:on_line("Zathrica jest silna, sprawna, wytrzymala, inteligentna, wyksztalcona i zdecydowana.")
 assert(#M.data.owners["npc-2"].items==6,"all six with duplicate rings")
 assert(#M:rows()==14,"4+4+6 should be retained after complete scan")
 assert(M.batch==nil)
@@ -304,6 +307,7 @@ parse_lines({"Specjalizacje:","  specjalizacja: porzadek.","Zmienione umiejetnos
     "Specjalizacje:","  specjalizacja: opieka.","Zmienione umiejetnosci:","  maczugi troche wiecej",
     "Magiczne przedmioty, ktore ma na sobie:","  matowy pierscien","    Dzialanie: nie potrafisz rozpoznac mocy.",
     "    Rozsypie sie w pyl za okolo 3 godziny.","Kradziez zycia:"})
+M:on_line(isskana) -- closing marker for the first retainer
 assert(M.batch==nil and not timers[batch_timer],"finish without waiting for deadline")
 assert(#M.data.owners["@"].items==0 and #M.data.owners["npc-1"].items==0)
 assert(#M.data.owners["npc-2"].items==1 and M.data.owners["npc-2"].items[1].seconds==10800)
@@ -312,6 +316,7 @@ assert(#M.data.owners["npc-2"].items==1 and M.data.owners["npc-2"].items[1].seco
 assert(M:scan())
 parse_lines({isskana,chasstana,"Specjalizacje:","  specjalizacja: opieka."})
 M:on_line(">",true)
+M:on_line(isskana)
 assert(not M.batch and #M.data.owners["npc-2"].items==0)
 
 -- If a marker is lost, never replace either saved retainer snapshot.
@@ -334,4 +339,50 @@ assert(M.data.owners["npc-2"].items[1].name=="drugi stary wpis")
 assert(M:scan())
 M:cancel()
 assert(not M.batch and not M.response_timer)
+-- Live regression: alphabetic crew order, last retainer has no magic and
+-- the live transcript supplies no prompt event at that boundary.
+chimera_vip.xp_tracker={get_present_retainers=function()
+    return {{id="npc-1",name="Chasstana"},{id="npc-2",name="Isskana"}}
+end}
+M.data.owners["npc-2"]=nil
+local before=#printed
+M:report()
+assert(table.concat(printed,"",before+1):find("Brak odczytu: Isskana",1,true))
+assert(M:scan())
+local deadline=M.response_timer
+local live=[==[
+Specjalizacje:
+  Strateg: doktryna.
+Kamienie Milowe:
+  Niezlomny Umysl (IV): odpornosc.
+Chasstana jest slaba, sprawna, dobrze zbudowana, inteligentna, wyksztalcona i zdecydowana.
+Specjalizacje:
+  specjalizacja: opieka.
+Zmienione umiejetnosci:
+  maczugi wyraznie wiecej
+Magiczne przedmioty, ktore ma na sobie:
+  matowy pierscien
+    Dzialanie: nie potrafisz rozpoznac mocy.
+    Rozsypie sie w pyl za okolo 3 godziny.
+Kradziez zycia:
+  Matowy pierscien 3% zadanych obrazen
+Isskana jest silna, sprawna, wytrzymala, ograniczona, niewyksztalcona i zdecydowana.
+Specjalizacje:
+  specjalizacja: porzadek.
+Zmienione umiejetnosci:
+  tarczownictwo wyraznie wiecej
+]==]
+for line in live:gmatch("[^\n]+") do M:on_line(line) end
+assert(M.batch and M.response_timer==deadline,"no prompt or closing marker yet")
+assert(M.data.owners["npc-2"]==nil,"provisional empty response is not a committed scan")
+M:on_line(chasstana)
+assert(not M.batch and not timers[deadline],"explicit marker closes without prompt or watchdog")
+assert(#M.data.owners["@"].items==0 and #M.data.owners["npc-2"].items==0)
+assert(#M.data.owners["npc-1"].items==1 and M.data.owners["npc-1"].items[1].seconds==10800)
+assert(table.concat(printed,"",before+1):find("Isskana: 0 szt.",1,true))
+-- A tail marker cannot turn a missing last response into an empty snapshot.
+assert(M:scan())
+M.data.owners["npc-2"].items={{name="stary wpis"}}
+parse_lines({chasstana,isskana,chasstana})
+assert(not M.batch and M.data.owners["npc-2"].items[1].name=="stary wpis")
 print("Magia tests: PASS")
