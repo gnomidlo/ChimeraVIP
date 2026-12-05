@@ -291,27 +291,41 @@ function S:parse_skill_line(line)
     return false
 end
 
--- The server wraps the saved training list across multiple lines.
+-- Accumulate the footnote independent of server line wrapping.
+-- Only indented, nonempty continuation lines are eligible; a section
+-- heading or a normal skill row ends an incomplete note without gagging it.
 function S:parse_cap_note(line)
     local capture = self.skill_capture
     if not capture then return false end
+    local raw = line
     line = trim(line)
     if line:match("^%^%s+ograniczone obecnym maksimum") then
         capture.cap_note = line
-    elseif capture.cap_note and line ~= "" then
+    elseif capture.cap_note then
+        if line == "" or not raw:match("^%s") or
+            line:match("^[^:]+:%s*%d") or line:match("^[^:]+:$") and not line:match("prawo:$") then
+            capture.cap_note = nil
+            return false
+        end
         capture.cap_note = capture.cap_note .. " " .. line
     else
         return false
     end
     local body = capture.cap_note:match("prawo:%s*(.-)%.%s*$")
     if body then
+        local pending = {}
         for entry in body:gmatch("[^,]+") do
             local name, saved = trim(entry):match("^(.-)%s+(%d+)$")
             local skill = name and capture.skills[normalize(name)]
-            if skill then
-                skill.capped = true
-                skill.saved_value = tonumber(saved)
+            if not skill or tonumber(saved) < skill.value then
+                capture.cap_note = nil
+                return false
             end
+            pending[#pending+1] = {skill=skill, saved=tonumber(saved)}
+        end
+        for _, entry in ipairs(pending) do
+            entry.skill.capped = true
+            entry.skill.saved_value = entry.saved
         end
         capture.cap_note = nil
     end
@@ -639,7 +653,7 @@ function S:install()
     )
 
     self.trigger_ids[#self.trigger_ids + 1] = tempRegexTrigger(
-        [[^\s*(?:\^\s+ograniczone obecnym maksimum.*|wyszkolenie zostaje.*|[^:]+\s+\d+,\s*.+\.\s*)\s*$]],
+        [[^(?:\s*\^\s+ograniczone obecnym maksimum.*|\s+\S.*|\s*)$]],
         function()
             if not S.skill_capture then return end
             if S:parse_cap_note(getCurrentLine()) then gag_line(); S:touch_skill_timer() end

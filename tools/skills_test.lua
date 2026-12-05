@@ -367,3 +367,74 @@ assert(S:parse_skill_line('dowodzenie: 100'))
 S:finish_skills()
 assert(S.session_gains.dowodzenie == 1)
 print('Capped skills and unlock deltas: PASS')
+
+-- Full live server sample, including the single-entry final note.
+S.previous_skills, S.previous_abilities, S.session_gains = {}, {}, {}
+S:start_skills()
+assert(S:parse_practice_table_header('  Umiejetnosc            Praktyka  Teoria  Premia  Razem  Cwiczenia'))
+for _, row in ipairs({
+    '  miecze                       30      45                 0/241',
+    '  uniki                        33      50                 47/256',
+    '  tarczownictwo                30      45                 0/241',
+    '  parowanie                    32      60                 149/251',
+    '  topory                       30      45                 0/241',
+    '  mloty                        30      45                 0/241',
+    '  maczugi                      30      45                 0/241',
+    '  bronie drzewcowe             44      45                 158/311',
+    '  sztylety                     30      45                 0/241',
+    '  kostury                      30      45                 0/241',
+    '  bicze                        30      45                 0/241',
+}) do assert(S:parse_practice_table_line(row), row) end
+for _, row in ipairs({
+    '  kondotierstwo:        100                  znajomosc jezykow:    25',
+    '  targowanie sie:       95                   wycofywanie sie:      100',
+    '  dowodzenie:           75^                  wyczucie kierunku:    60',
+    '  ocena obiektu:        85                   wspinaczka:           55',
+    '  plywanie:             55                   wykrywanie pulapek:   30',
+    '  spostrzegawczosc:     60                   ocena przeciwnika:    50',
+}) do assert(S:parse_skill_line(row), row) end
+assert(#S.skill_capture.order == 23)
+assert(S.skill_capture.skills.dowodzenie.capped)
+assert(S.skill_capture.skills['wyczucie kierunku'].value == 60)
+-- Exercise the registered trigger callback, not just the parser.
+local note_callback
+tempRegexTrigger = function(pattern, callback)
+    if pattern:find('ograniczone obecnym maksimum', 1, true) then
+        assert(pattern == [[^(?:\s*\^\s+ograniczone obecnym maksimum.*|\s+\S.*|\s*)$]])
+        note_callback = callback
+    end
+    return id()
+end
+S:install()
+assert(note_callback)
+local current_line
+getCurrentLine = function() return current_line end
+local original_touch = S.touch_skill_timer
+local touches = 0
+S.touch_skill_timer = function() touches = touches + 1 end
+for _, row in ipairs({
+    '  ^ ograniczone obecnym maksimum (zmiana Specjalizacji albo fachu). Zapisane',
+    '  wyszkolenie zostaje i wroci, gdy znow bedziesz miec do niego prawo:',
+    '  dowodzenie 99.',
+}) do current_line = row; note_callback() end
+assert(touches == 3)
+assert(S.skill_capture.skills.dowodzenie.saved_value == 99)
+assert(S.skill_capture.cap_note == nil)
+current_line = '  unrelated text'
+note_callback()
+assert(touches == 3)
+S.touch_skill_timer = original_touch
+assert(S:parse_remaining_skill_line('  Zielarstwo:        6/500'))
+assert(S:parse_remaining_skill_line('  Kowalstwo:         537/1000'))
+local live_output = {}
+hecho = function(text) live_output[#live_output+1] = text end
+hechoLink = nil
+S:finish_skills()
+local live_rendered = table.concat(live_output):gsub('#%x%x%x%x%x%x', '')
+assert(live_rendered:find('75/99', 1, true))
+assert(live_rendered:find('537/1000', 1, true))
+S:start_skills()
+assert(S:parse_skill_line('dowodzenie: 99                  wyczucie kierunku: 60'))
+S:finish_skills()
+assert(next(S.session_gains) == nil)
+print('Live skills report and single-entry cap note callback: PASS')
