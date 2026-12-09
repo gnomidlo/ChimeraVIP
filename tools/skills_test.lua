@@ -438,3 +438,39 @@ assert(S:parse_skill_line('dowodzenie: 99                  wyczucie kierunku: 60
 S:finish_skills()
 assert(next(S.session_gains) == nil)
 print('Live skills report and single-entry cap note callback: PASS')
+
+-- Equipment-adjusted effective skill: base + modifier = displayed total.
+S.previous_skills, S.previous_abilities, S.session_gains = {}, {}, {}
+S:start_skills()
+assert(S:parse_practice_table_header('Umiejetnosc Praktyka Teoria Premia Razem Cwiczenia'))
+assert(S:parse_skill_line('  spostrzegawczosc:     71 (60 +11)          ocena przeciwnika:    50'))
+local equipped = S.skill_capture.skills.spostrzegawczosc
+assert(equipped.value == 60 and equipped.bonus == 11 and equipped.total == 71)
+assert(S.skill_capture.skills['ocena przeciwnika'].value == 50)
+assert(S:parse_skill_line('  dowodzenie:           75^                  wyczucie kierunku:    60'))
+assert(S:parse_skill_line('  zaslanianie:          20'))
+assert(S:parse_cap_note('  ^ ograniczone obecnym maksimum (zmiana Specjalizacji albo fachu). Zapisane'))
+assert(S:parse_cap_note('  wyszkolenie zostaje i wroci, gdy znow bedziesz miec do niego prawo:'))
+assert(S:parse_cap_note('  dowodzenie 100.'))
+assert(not S:parse_skill_line('spostrzegawczosc: 72 (60 +11)'))
+assert(S.skill_capture.skills.spostrzegawczosc.value == 60)
+local equipment_output = {}
+hecho = function(text) equipment_output[#equipment_output+1] = text end
+hechoLink = nil
+S:finish_skills()
+local equipment_rendered = table.concat(equipment_output):gsub('#%x%x%x%x%x%x', '')
+assert(equipment_rendered:find(string.format('%10s%8s%8s%8s%12s', '60', '--', '+11', '71', '--'), 1, true))
+assert(equipment_rendered:find('75/100', 1, true))
+S:start_skills()
+assert(S:parse_skill_line('spostrzegawczosc: 60'))
+S:finish_skills()
+assert(next(S.session_gains) == nil)
+S:start_skills()
+assert(S:parse_skill_line('spostrzegawczosc: 55 (60 -5)'))
+S:finish_skills()
+assert(next(S.session_gains) == nil)
+S:start_skills()
+assert(S:parse_skill_line('spostrzegawczosc: 72 (61 +11)'))
+S:finish_skills()
+assert(S.session_gains.spostrzegawczosc == 1)
+print('Equipment bonuses, penalties and base skill deltas: PASS')
