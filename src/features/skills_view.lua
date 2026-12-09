@@ -228,6 +228,12 @@ function S:parse_skill_line(line)
             if tail:sub(1, 1) == "(" then
                 local detail, remaining = tail:match("^%(([^()]*)%)%s*(.*)$")
                 if not detail then return false end
+                local base, modifier = detail:match("^%s*(%d+)%s+([+-]%d+)%s*$")
+                if base then
+                    base, modifier = tonumber(base), tonumber(modifier)
+                    if base + modifier ~= skill.value then return false end
+                    skill.total, skill.value, skill.bonus = skill.value, base, modifier
+                else
                 local recognized = 0
                 for part in detail:gmatch("[^;]+") do
                     part = trim(part)
@@ -248,6 +254,7 @@ function S:parse_skill_line(line)
                     recognized = recognized + 1
                 end
                 if recognized == 0 then return false end
+                end
                 tail = remaining
             end
             pending[#pending+1] = skill
