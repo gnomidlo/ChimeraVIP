@@ -203,18 +203,12 @@ function M:scan()
     -- An empty final effects response may not have a usable Mudlet prompt.
     -- Repeat the first named marker after all effects as an explicit boundary.
     batch.tail=batch.owners[2]
-    if batch.tail then commands[#commands+1]="parozkaz "..batch.tail.id.." cechy" end
+    if batch.tail then commands[#commands+1]="parozkaz "..batch.tail.id.." cechy"
+    else commands[#commands+1]="cechy" end
     self.batch=batch
     self.response_timer=tempTimer(12,function()
         if M.batch==batch then
-            -- Solo effects can end on the final duration, without a prompt.
-            -- Only accept a nonempty, fully parsed magic section on timeout.
-            local block=batch.block
-            local c=block and block.magic
-            if #batch.owners==1 and block and not block.invalidated and c
-                and not c.invalidated and #c.items>0 and c.names==#c.items and not c.pending then
-                M:close_block()
-            end
+            -- No boundary: preserve any unconfirmed snapshot.
             M:finish_batch()
         end
     end)
@@ -315,6 +309,17 @@ end
 function M:on_batch_line(s,possessive,prompt)
     local batch=self.batch
     local block=batch.block
+    -- Solo scan ends on the own cechy response. The stats module may
+    -- already have reformatted its progress header before this trigger.
+    if not batch.tail then
+        local header=U.normalize(s)
+        if header:match("^poczyni") or header:match("^nie poczyni")
+            or header:match("^postepy:%s*") then
+            self:close_block()
+            self:finish_batch()
+            return
+        end
+    end
     local label,traits=s:match("^%s*(.-) jest (.-)%.%s*$")
     -- Unlike combat chatter, the cechy reply has six descriptive traits
     -- (the final pair is joined by 'i'). Only expected names are accepted.
@@ -337,6 +342,8 @@ function M:on_batch_line(s,possessive,prompt)
     if not block then return end
     local header=U.normalize(s)
     if prompt then
+        -- Solo waits for the explicit cechy boundary (including empty magic).
+        if not batch.tail then return end
         -- A prompt after the cechy reply alone is not an effects result.
         if block.magic or block.saw_effect_line then
             self:close_block()
@@ -353,7 +360,7 @@ function M:on_batch_line(s,possessive,prompt)
     if effects_headers[header] then
         if block.in_magic then
             self:close_block()
-            if not batch.tail and batch.last_index==#batch.owners then self:finish_batch() end
+            if not batch.tail then self:finish_batch() end
         else
             block.in_effects=true
         end
@@ -492,6 +499,13 @@ function M:report(mode)
         hecho("  "..(r.item.imminent and "#FF6666" or self:color(r.seconds))..
             pad(self:format_item(r.item),tw).."  "..p().text_muted..
             pad(r.id=="@" and "JA" or r.owner,ow).."  "..p().text..r.item.name.."\n")
+    end
+    if #rows==0 then
+        local known=true
+        for id in pairs(self:present()) do
+            if not self.data.owners[id] or (self.failed_reads and self.failed_reads[id]) then known=false end
+        end
+        hecho(p().text_muted..(known and "  Brak magicznych przedmiotow.\n" or "  Brak potwierdzonych danych o przedmiotach.\n"))
     end
     if limit<#rows then hecho(p().text_muted.."  Pozostale: "..(#rows-limit).." przedmiotow\n") end
     local oldest,missing=nil,{}

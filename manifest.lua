@@ -5,7 +5,7 @@ return {
     tested_upstream = "5.0.1",
     raw_base = "https://raw.githubusercontent.com/gnomidlo/ChimeraVIP/main/",
     changes = {
-        "0.214: Magia - odczyt solo bez promptu, nowe czasy i oznaczenie starych danych",
+        "0.214: Magia - efekty i cechy solo, pusta lista, nowe czasy i oznaczenie starych danych",
         "0.211: Magia - domkniecie pustego ostatniego odczytu",
         "0.210: Magia - szybki skan paczka, przypisanie efektow po cechach",
         "0.209: Magia - raporty konsoli, pelna lista, alarmy i limit skanowania",
@@ -128,7 +128,7 @@ return {
         ["plugins/chimeravip_npc_priority/init.lua"] = {hash="2fe3396881c5b3dc7155eac6b05d87621f231b75", size=1109},
         ["src/features/bestiary.lua"] = {hash="b55fd13436886cec5e1a44baa0c671b246655402", size=24780},
         ["src/features/formation_highlights.lua"] = {hash="7fa045830f3e3c4d1bfb2885d2b69e60f59785cd", size=7339},
-        ["src/features/magia.lua"] = {hash="8a00954d66204298d7a0730ed7d8df2981ae3d07", size=23992},
+        ["src/features/magia.lua"] = {hash="d86c2f8750299902825c9e9e476a6d568dabef6f", size=24500},
         ["src/features/retainer_wages.lua"] = {hash="6db1d938e3752cdb09c9009fb9f53cb169aa9ecd", size=9846},
         ["src/features/friends.lua"] = {hash="0c141ae01cb5278b08670965824faa7981e55dae", size=6995},
         ["plugins/chimeravip_ui/theme.lua"] = {hash="d8a3932eb18dea27aec6e547cb2ba24957069a4f", size=3467},

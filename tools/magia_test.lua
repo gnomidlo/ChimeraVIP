@@ -391,6 +391,7 @@ M.data.owners["@"]={name="Veesa",last_scan=os.time()-86400,items={
     {name="ciezkie zelazne kajdany",expiry=os.time()-60,warned={[-1]=true,[5]=true}}
 }}
 assert(M:scan())
+assert(sent[#sent-1]=="efekty" and sent[#sent]=="cechy")
 parse_lines({
     "Specjalizacje:", "  Strateg: doktryna.",
     "Kamienie Milowe:", "  Niezlomny Umysl (IV): odpornosc.",
@@ -407,7 +408,7 @@ parse_lines({
     "  osmalona okuta wlocznia",
     "    Rozsypie sie w pyl za okolo 47 godzin."
 })
-timers[M.response_timer].callback()
+M:on_line("Poczyniles nieduze postepy, od ostatniego awansu.")
 assert(not M.batch and #M.data.owners["@"].items==4)
 for _,item in ipairs(M.data.owners["@"].items) do
     assert(item.seconds==47*3600 and M:remaining(item)>46*3600)
@@ -428,4 +429,22 @@ parse_lines({"Magiczne przedmioty, ktore masz na sobie:","  ciezkie zelazne kajd
 timers[M.response_timer].callback()
 assert(#M.data.owners["@"].items==1 and M.data.owners["@"].items[1].seconds==48*3600)
 assert(not M.failed_reads["@"])
+-- Explicit solo boundary: empty effects clear the previous inventory.
+assert(M:scan())
+parse_lines({"Specjalizacje:","  Strateg: doktryna.","Zmienione cechy:",
+    "  madrosc 114 (bazowo 102)"})
+M:on_line(">",true)
+assert(M.batch,"solo prompt must not end the scan prematurely")
+M:on_line("Nie poczyniles zadnych postepow.")
+assert(not M.batch and #M.data.owners["@"].items==0 and not M.failed_reads["@"])
+-- A cechy header alone is not evidence that efekty answered.
+M.data.owners["@"].items={{name="stary wpis",expiry=os.time()+3600}}
+assert(M:scan())
+M:on_line("Postepy: Poczyniles nieduze postepy")
+assert(not M.batch and #M.data.owners["@"].items==1 and M.failed_reads["@"])
+-- Incomplete magic section is not a valid empty result either.
+assert(M:scan())
+parse_lines({"Magiczne przedmioty, ktore masz na sobie:","  niedokonczony przedmiot"})
+M:on_line("Poczyniles nieduze postepy.")
+assert(not M.batch and #M.data.owners["@"].items==1 and M.failed_reads["@"])
 print("Magia tests: PASS")
