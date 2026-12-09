@@ -107,11 +107,19 @@ function M:commit(owner,items)
         end
         entry.warned={}
         if best and diff<=7200 then
-            entry.warned=(old.items[best].warned or {})
+            entry.warned=U.deep_copy(old.items[best].warned or {})
+            if not entry.imminent then
+                local remaining=self:remaining(entry)
+                for _,threshold in ipairs({5,15,30,60,180}) do
+                    if remaining>threshold*60 then entry.warned[threshold]=nil end
+                end
+                if remaining>0 then entry.warned[-1]=nil end
+            end
             used[best]=true
         end
     end
     self.data.owners[id]={name=owner.name,items=items,last_scan=now()}
+    if self.failed_reads then self.failed_reads[id]=nil end
     self:save()
 end
 function M:clear_timeout()
@@ -121,7 +129,7 @@ end
 -- Only familiar effect sections count as evidence that the game answered.
 local effects_headers={
     ["specjalizacje:"]=true,["kamienie milowe:"]=true,
-    ["zmienione umiejetnosci:"]=true,["kradziez zycia:"]=true,
+    ["zmienione cechy:"]=true,["zmienione umiejetnosci:"]=true,["kradziez zycia:"]=true,
 }
 
 function M:finish_capture()
@@ -156,6 +164,7 @@ function M:finish_batch()
     self.batch=nil
     self:clear_timeout()
     local report={}
+    self.failed_reads={}
     local all_markers=batch.markers==#batch.owners-1 and not batch.out_of_order
     for _,owner in ipairs(batch.owners) do
         local items=batch.results[owner.id]
@@ -164,6 +173,7 @@ function M:finish_batch()
             self:commit(owner,items)
             report[#report+1]=label..": "..#items.." szt."
         else
+            self.failed_reads[owner.id]=label
             report[#report+1]=label..": brak pewnego odczytu"
         end
     end
@@ -196,7 +206,17 @@ function M:scan()
     if batch.tail then commands[#commands+1]="parozkaz "..batch.tail.id.." cechy" end
     self.batch=batch
     self.response_timer=tempTimer(12,function()
-        if M.batch==batch then M:finish_batch() end
+        if M.batch==batch then
+            -- Solo effects can end on the final duration, without a prompt.
+            -- Only accept a nonempty, fully parsed magic section on timeout.
+            local block=batch.block
+            local c=block and block.magic
+            if #batch.owners==1 and block and not block.invalidated and c
+                and not c.invalidated and #c.items>0 and c.names==#c.items and not c.pending then
+                M:close_block()
+            end
+            M:finish_batch()
+        end
     end)
     note("Skanuje "..#batch.owners.." postaci.")
     U.action_links({{"Przerwij","/magia przerwij"}})
@@ -359,7 +379,11 @@ function M:on_line(raw,prompt)
         self.capture={owner={id="@",name=self:self_name(),self=true},items={},names=0}
         local capture=self.capture
         self.response_timer=tempTimer(5,function()
-            if M.capture==capture then M.capture=nil;M.response_timer=nil end
+            if M.capture==capture then
+                if not capture.invalidated and #capture.items>0 and capture.names==#capture.items and not capture.pending then
+                    M:finish_capture()
+                else M.capture=nil;M.response_timer=nil end
+            end
         end)
         return
     end
@@ -478,6 +502,12 @@ function M:report(mode)
         else missing[#missing+1]=label end
     end
     hecho(p().text_muted.."  Najstarszy skan: "..(oldest and os.date("%d.%m %H:%M",oldest) or "brak").." | Czasy przyblizone\n")
+    local stale={}
+    for id,label in pairs(self.failed_reads or {}) do
+        if present[id] and self.data.owners[id] then stale[#stale+1]=label end
+    end
+    table.sort(stale)
+    if #stale>0 then hecho(p().yellow.."  Nieaktualny odczyt: "..table.concat(stale,", ").."\n") end
     table.sort(missing)
     if #missing>0 then hecho(p().yellow.."  Brak odczytu: "..table.concat(missing,", ").."\n") end
     U.action_links({{mode=="full" and "Skrocona" or "Pelna lista",mode=="full" and "/magia" or "/magia pelna"},

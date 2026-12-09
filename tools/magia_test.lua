@@ -385,4 +385,47 @@ assert(M:scan())
 M.data.owners["npc-2"].items={{name="stary wpis"}}
 parse_lines({chasstana,isskana,chasstana})
 assert(not M.batch and M.data.owners["npc-2"].items[1].name=="stary wpis")
+-- Solo live reply ends immediately after the final duration, no prompt.
+chimera_vip.xp_tracker={get_present_retainers=function() return {} end}
+M.data.owners["@"]={name="Veesa",last_scan=os.time()-86400,items={
+    {name="ciezkie zelazne kajdany",expiry=os.time()-60,warned={[-1]=true,[5]=true}}
+}}
+assert(M:scan())
+parse_lines({
+    "Specjalizacje:", "  Strateg: doktryna.",
+    "Kamienie Milowe:", "  Niezlomny Umysl (IV): odpornosc.",
+    "Zmienione cechy:", "  madrosc          114   (bazowo 102)",
+    "Zmienione umiejetnosci:", "  parowanie +10",
+    "Magiczne przedmioty, ktore masz na sobie:",
+    "  ciezkie zelazne kajdany",
+    "    Dzialanie: To Zerwane Kajdany.",
+    "    Rozsypie sie w pyl za okolo 47 godzin.",
+    "  okopcony gorniczy helm",
+    "    Rozsypie sie w pyl za okolo 47 godzin.",
+    "  kosciany zielonkawy amulet",
+    "    Rozsypie sie w pyl za okolo 47 godzin.",
+    "  osmalona okuta wlocznia",
+    "    Rozsypie sie w pyl za okolo 47 godzin."
+})
+timers[M.response_timer].callback()
+assert(not M.batch and #M.data.owners["@"].items==4)
+for _,item in ipairs(M.data.owners["@"].items) do
+    assert(item.seconds==47*3600 and M:remaining(item)>46*3600)
+end
+assert(not next(M.data.owners["@"].items[1].warned))
+assert(M:scan())
+parse_lines({"Magiczne przedmioty, ktore masz na sobie:","  ciezkie zelazne kajdany",
+    "    Rozsypie sie w pyl za okolo 1 godzine.","  niedokonczony przedmiot"})
+timers[M.response_timer].callback()
+assert(#M.data.owners["@"].items==4 and M.failed_reads["@"])
+-- No response cannot clear previous equipment.
+assert(M:scan())
+timers[M.response_timer].callback()
+assert(#M.data.owners["@"].items==4)
+-- Manual effects with no prompt.
+parse_lines({"Magiczne przedmioty, ktore masz na sobie:","  ciezkie zelazne kajdany",
+    "    Rozsypie sie w pyl za okolo 48 godzin."})
+timers[M.response_timer].callback()
+assert(#M.data.owners["@"].items==1 and M.data.owners["@"].items[1].seconds==48*3600)
+assert(not M.failed_reads["@"])
 print("Magia tests: PASS")
