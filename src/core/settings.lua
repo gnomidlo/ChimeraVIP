@@ -19,6 +19,84 @@ local trim = U.trim
 local pad = U.pad_right
 local text_width = U.text_width
 
+local function restore_previous(path)
+    local backup = path .. ".replace-backup"
+    if not U.file_exists(path) and U.file_exists(backup) then
+        return os.rename(backup, path)
+    end
+    return true
+end
+
+local function replace_file(path, pending, preserve_original)
+    local backup = path .. ".replace-backup"
+    if preserve_original and U.file_exists(path) then
+        local archive = path .. ".invalid"
+        backup = archive
+        local index = 0
+        while U.file_exists(backup) do
+            index = index + 1
+            backup = archive .. "." .. index
+        end
+    else
+        local moved, err = os.rename(pending, path)
+        if moved or not U.file_exists(path) then return moved, err end
+
+        -- Windows does not replace an existing destination with os.rename.
+        if U.file_exists(backup) then
+            local removed, remove_err = os.remove(backup)
+            if not removed then return false, remove_err end
+        end
+    end
+
+    local saved, backup_err = os.rename(path, backup)
+    if not saved then return false, backup_err end
+    local moved, err = os.rename(pending, path)
+    if not moved then
+        local restored, restore_err = os.rename(backup, path)
+        if not restored then
+            return false, tostring(err) .. ". Poprzedni plik: " .. backup .. " (" .. tostring(restore_err) .. ")"
+        end
+        return false, err
+    end
+    if not preserve_original then os.remove(backup) end
+    return true
+end
+
+local function save_failed(err)
+    cecho("\n<red>[ChimeraVIP]<reset> Nie udalo sie zapisac ustawien: " .. tostring(err) .. "\n")
+    return false
+end
+
+local function load_saved_settings(path, loaded)
+    if type(table.unpickle) ~= "function" then return table.load(path, loaded) end
+
+    -- Mudlet's table.load ignores a chunk returning nil or false. Check the
+    -- serialized structure before using the same decoder, without running it twice.
+    local tables = dofile(path)
+    if type(tables) ~= "table" or type(tables[1]) ~= "table" then
+        return false, "nieprawidlowy format pliku"
+    end
+    table.unpickle(tables[1], tables, loaded)
+end
+
+local function persist_setting(settings, parts, value)
+    local parent, index = settings.data, 1
+    while index < #parts and type(parent[parts[index]]) == "table" do
+        parent = parent[parts[index]]
+        index = index + 1
+    end
+
+    -- Retain the first replaced node, including an ancestor that was missing
+    -- or had a different type, so a failed save can restore it unchanged.
+    for i = #parts, index + 1, -1 do value = {[parts[i]] = value} end
+    local key = parts[index]
+    local previous = parent[key]
+    parent[key] = value
+    if settings:save() then return true end
+    parent[key] = previous
+    return false
+end
+
 local function normalize_module_id(id)
     id=trim(id):lower():gsub("%-","_"):gsub("%s+","_")
     local aliases={kolory="combat_colors",walka="combat_colors",combat="combat_colors",combatcolors="combat_colors",kolory_walki="combat_colors"}
@@ -91,7 +169,6 @@ function S:register_module(id,definition)
     id=normalize_module_id(id); if id=="" then return false end; definition=definition or {}
     self.module_defs[id]={id=id,title=tostring(definition.title or id),description=tostring(definition.description or ""),default=definition.default~=false}
     self.defaults.modules=self.defaults.modules or {}; if self.defaults.modules[id]==nil then self.defaults.modules[id]=self.module_defs[id].default end
-    if self.data and self.data.modules and self.data.modules[id]==nil then self.data.modules[id]=self.module_defs[id].default; self:save() end
     self:register_setting("module_" .. id, {
         type="toggle", section=definition.section or "system", order=definition.order or 100,
         title=self.module_defs[id].title, description=self.module_defs[id].description,
@@ -103,25 +180,72 @@ function S:register_module(id,definition)
 end
 function S:load()
     U.ensure_dir(self.data_dir)
-    local loaded={}
-    if U.file_exists(self.data_file) then local ok,err=pcall(table.load,self.data_file,loaded); if not ok then cecho("\n<orange>[ChimeraVIP]<reset> Nie udalo sie wczytac ustawien: "..tostring(err).."\n"); loaded={} end end
-    loaded.ui=loaded.ui or {}; if loaded.ui.states_font_size==nil and loaded.ui.condition_font_size~=nil then loaded.ui.states_font_size=loaded.ui.condition_font_size end
-    loaded.ui.condition_font_size=nil; loaded.ui.condition_font_family=nil; merge_defaults(loaded,self.defaults)
-    loaded.ui.states_font_size=tonumber(loaded.ui.states_font_size) or 10; loaded.ui.states_font_size=math.max(7,math.min(14,math.floor(loaded.ui.states_font_size+0.5)))
-    loaded.modules=loaded.modules or {}; loaded.modules.combat_colors=loaded.modules.combat_colors~=false
-    self.data=loaded; self:save()
+    local loaded = {}
+    local restored, restore_err = restore_previous(self.data_file)
+    local source = restored and self.data_file or self.data_file .. ".replace-backup"
+    if not restored then
+        cecho("\n<orange>[ChimeraVIP]<reset> Nie udalo sie przywrocic pliku ustawien: "
+            .. tostring(restore_err) .. ". Wczytuje kopie " .. source .. ".\n")
+    end
+
+    local problem
+    if U.file_exists(source) then
+        local ok, result, err = pcall(load_saved_settings, source, loaded)
+        if not ok or result == false or (result == nil and err ~= nil) then
+            problem = (not ok and result) or err or "nieprawidlowy plik"
+            loaded = {}
+        end
+    end
+    for _, section in ipairs({"ui", "modules"}) do
+        if loaded[section] ~= nil and type(loaded[section]) ~= "table" then
+            problem = "nieprawidlowy format sekcji " .. section
+            loaded[section] = nil
+        end
+    end
+    if problem then
+        cecho("\n<orange>[ChimeraVIP]<reset> Nie udalo sie wczytac ustawien: " .. tostring(problem)
+            .. ". Zachowano plik " .. source .. ".\n")
+    end
+    self.preserve_original = problem ~= nil
+
+    loaded.ui = loaded.ui or {}
+    if loaded.ui.states_font_size == nil then loaded.ui.states_font_size = loaded.ui.condition_font_size end
+    loaded.ui.condition_font_size = nil
+    loaded.ui.condition_font_family = nil
+    merge_defaults(loaded, self.defaults)
+    local size = tonumber(loaded.ui.states_font_size) or 10
+    loaded.ui.states_font_size = math.max(7, math.min(14, math.floor(size + 0.5)))
+    loaded.modules.combat_colors = loaded.modules.combat_colors ~= false
+    self.data = loaded
 end
 function S:save()
-    U.ensure_dir(self.data_dir)
-    local ok,err=pcall(table.save,self.data_file,self.data); if not ok then cecho("\n<red>[ChimeraVIP]<reset> Nie udalo sie zapisac ustawien: "..tostring(err).."\n"); return false end; return true
+    if not U.ensure_dir(self.data_dir) then return save_failed(self.data_dir) end
+    local path = self.data_file
+    local restored, restore_err = restore_previous(path)
+    if not restored then return save_failed(restore_err) end
+
+    local pending = path .. ".tmp"
+    local ok, result, err = pcall(table.save, pending, self.data)
+    if not ok or result ~= true then
+        os.remove(pending)
+        return save_failed((not ok and result) or err or "table.save")
+    end
+    local moved, move_err = replace_file(path, pending, self.preserve_original)
+    if not moved then
+        os.remove(pending)
+        return save_failed(move_err)
+    end
+    self.preserve_original = false
+    return true
 end
 function S:get(path,fallback)
     local node=self.data; for part in tostring(path or ""):gmatch("[^%.]+") do if type(node)~="table" then return fallback end; node=node[part]; if node==nil then return fallback end end; return node
 end
 function S:set(path,value)
     local parts={}; for part in tostring(path or ""):gmatch("[^%.]+") do parts[#parts+1]=part end; if #parts==0 then return false end
-    local node=self.data; for i=1,#parts-1 do if type(node[parts[i]])~="table" then node[parts[i]]={} end; node=node[parts[i]] end
-    node[parts[#parts]]=value; if not self:save() then return false end; raiseEvent("chimeraVipSettingsChanged",path,value); return true
+    if not persist_setting(self, parts, value) then return false end
+    raiseEvent("chimeraVipSettingsChanged",path,value)
+    return true
 end
 function S:set_states_font_size(size)
     size=tonumber(size); if not size then return false end; size=math.floor(size+0.5)
@@ -137,11 +261,16 @@ function S:is_module_enabled(id,fallback)
 end
 function S:set_module_enabled(id,enabled)
     id=normalize_module_id(id); if id=="" or not self.module_defs[id] then return false end
-    self.data.modules=self.data.modules or {}; self.data.modules[id]=enabled==true; if not self:save() then return false end; raiseEvent("chimeraVipModuleChanged",id,enabled==true); return true
+    enabled = enabled == true
+    if not persist_setting(self, {"modules", id}, enabled) then return false end
+    raiseEvent("chimeraVipModuleChanged",id,enabled)
+    return true
 end
 function S:toggle_module(id)
     id=normalize_module_id(id); if not self.module_defs[id] then return nil end
-    local next_value=not self:is_module_enabled(id); self:set_module_enabled(id,next_value); return next_value
+    local next_value = not self:is_module_enabled(id)
+    if not self:set_module_enabled(id,next_value) then return nil end
+    return next_value
 end
 function S:show_modules()
     hecho("\n\n#C7B9E8CHIMERAVIP — MODULY\n#2B303C------------------------------------------")
@@ -176,7 +305,9 @@ function S:command(argument)
         elseif state=="off" or state=="wylacz" or state=="wyłącz" or state=="0" then enabled=false
         elseif state=="toggle" or state=="przelacz" or state=="przełącz" then enabled=self:toggle_module(module_id)
         else cecho("\n<yellow>[ChimeraVIP]<reset> Uzyj on, off albo toggle.\n"); return true end
-        if state~="toggle" and state~="przelacz" and state~="przełącz" then self:set_module_enabled(module_id,enabled) end
+        if enabled == nil then return true end
+        if state~="toggle" and state~="przelacz" and state~="przełącz"
+            and not self:set_module_enabled(module_id,enabled) then return true end
         cecho("\n<aquamarine>[ChimeraVIP]<reset> "..definition.title..": "..(enabled and "ON" or "OFF")..".\n"); return true
     end
     cecho("\n<yellow>[ChimeraVIP]<reset> Nieznane ustawienie. Uzyj /cvip ustawienia.\n"); return false
