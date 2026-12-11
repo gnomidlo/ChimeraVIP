@@ -65,6 +65,7 @@ end
 function M:toggle()
     if not C.settings then return end
     local enabled = C.settings:toggle_module("combat_colors")
+    if enabled == nil then return end
     cecho("\n<aquamarine>[ChimeraVIP]<reset> Kolory walki: " .. (enabled and "ON" or "OFF") .. ".\n")
     self:update_ui()
 end
