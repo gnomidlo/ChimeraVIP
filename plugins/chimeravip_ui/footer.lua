@@ -1,10 +1,9 @@
 -- ChimeraVIP 5: footer module.
-return function(ctx,S,T,gmcp,actions,generation)
-local WINDOW,HEIGHT,P,EXITS,GAUGES,BUTTONS=T.WINDOW,T.HEIGHT,T.P,T.EXITS,T.GAUGES,T.BUTTONS
-local clean,alpha,color,compass_html,style,alias,info=T.clean,T.alpha,T.color,T.compass_html,T.style,T.alias,T.info
+return function(ctx,S,T,gmcp,actions,generation,schedule)
+local HEIGHT,EXITS,GAUGES,BUTTONS=T.HEIGHT,T.EXITS,T.GAUGES,T.BUTTONS
+local clean,compass_html,style,alias=T.clean,T.compass_html,T.style,T.alias
 local special_exit,room_action=actions.special_exit,actions.room_action
 local current_special_exits,combined_actions=actions.current_special_exits,actions.combined_actions
-local map_default_name=actions.map_default_name
 local html_escape=T.html_escape
 local resolve_exits
 local function available()
@@ -14,13 +13,71 @@ local function available()
         and type(clearWindow)=="function" and type(echo)=="function"
         and type(setFgColor)=="function"
 end
-local function action(command)
-    if command=="@kolory" then
-        local vip=rawget(_G,"chimera_vip")
-        if vip and vip.settings and vip.settings.toggle_module then
-            vip.settings:toggle_module("combat_colors")
+-- All popups share the action panel's z-order and lifetime. Never show a
+-- clickable action through an open menu, or keep it across HUD switches.
+local function popup(which)
+    if S.destroyed or not S.active then return end
+    S.popup=which
+    schedule()
+end
+local function toggle_popup(which)
+    if S.popup==which then popup(nil) else popup(which) end
+end
+local function menu_state()
+    local states={kompas=ctx.settings.kompas==true,akcje=ctx.settings.akcje==true}
+    local sb=ctx:use("status_bar")
+    if sb and type(sb.model)=="function" then
+        local ok,model=pcall(sb.model)
+        if ok and type(model)=="table" then
+            states.mode=model.mode
+            for _,toggle in ipairs(model.toggles or {}) do
+                if toggle.command=="/autowsparcie" then states[2]=toggle.on
+                elseif toggle.command=="/autopogon" then states[3]=toggle.on end
+            end
+            if model.collect then states[4]=model.collect.on end
         end
-    else alias(command) end
+    end
+    local lamp=ctx:use("lamp")
+    if lamp and type(lamp.state)=="function" then
+        local ok,state=pcall(lamp.state)
+        if ok and type(state)=="table" then states[5]=state.lit end
+    end
+    local vip=rawget(_G,"chimera_vip")
+    local settings=vip and vip.settings
+    if settings and type(settings.is_module_enabled)=="function" then
+        local ok,value=pcall(settings.is_module_enabled,settings,"combat_colors",true)
+        if ok then states[6]=value end
+    end
+    return states
+end
+local function option(id)
+    if S.destroyed or not S.active or S.popup~="menu" then return end
+    if id=="kompas" or id=="akcje" then
+        ctx:set(id,not ctx.settings[id])
+    else
+        local command=BUTTONS[id].command
+        if id==6 then
+            local vip=rawget(_G,"chimera_vip")
+            if vip and vip.settings and vip.settings.toggle_module then
+                vip.settings:toggle_module("combat_colors")
+            end
+        elseif id==4 then
+            -- Bare /zbieranie opens the upstream configuration. Only invert
+            -- a confirmed boolean, and fall back to that screen if unknown.
+            local on=menu_state()[4]
+            if type(on)=="boolean" then alias(command..(on and " nie" or " tak"))
+            else popup(nil); alias(command) end
+        else
+            if id>=7 then popup(nil) end
+            alias(command)
+        end
+    end
+    schedule()
+end
+local function go(cmd)
+    if S.active and not S.destroyed and ctx.settings.kompas and resolve_exits()[cmd] then
+        ctx:send(cmd,true)
+    end
 end
 local function widget(id,onClick)
     local w=Geyser.Label:new({name="chimeravip2_"..generation.."_"..id,
@@ -30,8 +87,8 @@ local function widget(id,onClick)
     S.widgets[id]=w
     return w
 end
-local function place(w,x,y,width,height,text,tint)
-    if ctx.settings.rozmiar=="m" then text=T.upper(text) end
+local function place(w,x,y,width,height,text,tint,preserve_case)
+    if not preserve_case and ctx.settings.rozmiar=="m" then text=T.upper(text) end
     w:move(math.floor(x),math.floor(y))
     w:resize(math.max(1,math.floor(width)),math.max(1,math.floor(height)))
     w:setStyleSheet(style(tint))
@@ -43,50 +100,65 @@ local function build()
     S.root=Geyser.Container:new({name="chimeravip2_footer_"..generation,
         x=0,y=-HEIGHT,width="100%",height=HEIGHT})
     -- Backdrops must be created first (Qt/Geyser stacking order).
-    for _,name in ipairs({"hud_background","section_exits","section_stats","section_needs","section_controls","exp_track","exp_over_track"}) do
-        widget(name)
-    end
+    for _,name in ipairs({"hud_background","exp_track","exp_over_track"}) do widget(name) end
     for i,exit in ipairs(EXITS) do
         local command=exit[1]
-        widget("exit"..i,command~="" and function() ctx:send(command,true) end or nil)
+        widget("exit"..i,command~="" and function() go(command) end or nil)
     end
-    -- Fill widgets are created before the labels so color is behind text.
-    for i=1,#GAUGES do widget("track"..i) end
-    for i=1,#GAUGES do widget("fill"..i) end
-    for i=1,#GAUGES do widget("gauge"..i) end
-    for i=1,3 do widget("value"..i) end
-    for i=1,3 do widget("points"..i) end
-    for i=4,7 do widget("need_value"..i) end
-    for i,button in ipairs(BUTTONS) do
-        local command=button[2]
-        widget("control"..i,function() action(command) end)
-    end
-    -- Special exits are plain text; actions move to a floating list.
-    for _,name in ipairs({"exp_base","exp_extra","exp_label","exp_percent","exit_up","exit_down"}) do
-        widget(name)
-    end
-    for i=1,3 do
+    widget("exit_up",function() go("gora") end)
+    widget("exit_down",function() go("dol") end)
+    widget("more",function() toggle_popup("menu") end)
+    for i=1,7 do
         local slot=i
-        widget("special"..i,function() special_exit(slot) end)
+        local show=i<=3 and function() toggle_popup(slot) end or nil
+        -- Create back to front so every part of a resource can be clicked.
+        for _,id in ipairs({"track","fill","gauge"}) do widget(id..i,show) end
+        if show then
+            widget("value"..i,show)
+            widget("points"..i,show)
+        else widget("need_value"..i) end
     end
-    -- Separate sibling avoids clipping in the 76px footer.
+    for _,name in ipairs({"exp_base","exp_extra","exp_label","exp_percent"}) do widget(name) end
+    -- Sibling avoids clipping popups to the border reserved for the footer.
     S.floating=Geyser.Container:new({name="chimeravip2_floating_"..generation,
         x=0,y=-HEIGHT-280,width="100%",height=280})
-    local function floating_widget(id,callback)
+    S.menu_widgets={}
+    local function floating_widget(pool,id,callback)
         local w=Geyser.Label:new({name="chimeravip2_"..generation.."_"..id,
             x=0,y=0,width=20,height=18},S.floating)
         if callback then w:setClickCallback(callback) end
-        S.floating_widgets[id]=w
+        pool[id]=w
     end
-    floating_widget("action_bg")
-    floating_widget("action_title")
-    for i=1,12 do
-        local slot=i
-        floating_widget("action"..i,function() room_action(slot) end)
+    floating_widget(S.floating_widgets,"action_bg")
+    floating_widget(S.floating_widgets,"action_title")
+    for _,prefix in ipairs({"action","badge"}) do
+        for i=1,12 do
+            local slot=i
+            floating_widget(S.floating_widgets,prefix..i,function()
+                if S.active and not S.destroyed and not S.popup and ctx.settings.akcje then room_action(slot) end
+            end)
+        end
     end
-    for i=1,12 do
+    local function menu_widget(id,callback) floating_widget(S.menu_widgets,id,callback) end
+    menu_widget("menu_bg")
+    menu_widget("menu_title")
+    menu_widget("menu_close",function() popup(nil) end)
+    menu_widget("detail")
+    menu_widget("kompas",function() option("kompas") end)
+    menu_widget("akcje",function() option("akcje") end)
+    for i=1,#BUTTONS do
         local slot=i
-        floating_widget("badge"..i,function() room_action(slot) end)
+        menu_widget("control"..i,function() option(slot) end)
+    end
+    for i=1,3 do
+        local slot=i
+        menu_widget("special"..i,function()
+            if S.active and not S.destroyed and S.popup=="menu"
+                and S.specials[slot] and S.specials[slot]==current_special_exits()[slot] then
+                popup(nil)
+                special_exit(slot)
+            end
+        end)
     end
     S.floating:hide()
     S.footer_signature=nil
@@ -145,57 +217,48 @@ local function exact(key,view)
     end
     return nil,nil
 end
-local function main_label(i,reading,view)
-    local def=GAUGES[i]
-    local pct=tonumber(reading)
-    if not pct then return def[2]..": --" end
-    local now,max=exact(def[1],view)
-    if now and max then
-        return string.format("%s: %d/%d %d%%",def[2],now,max,math.floor(pct+0.5))
-    end
-    return def[2]..": "..math.floor(pct+0.5).."%"
+-- Shared by the bars and the details popup. Char.Vitals contains
+-- percentages only, including fatigue (the inverse of available energy).
+local function reading(i,raw,view)
+    local pct=tonumber(raw)
+    if i==3 and pct then pct=math.max(0,math.min(100,100-pct)) end
+    local now,max=exact(GAUGES[i][1],view)
+    return pct,pct and (math.floor(pct+0.5).."%") or "--",now,max
 end
--- Thresholds apply to all three primary percentages:
--- 70-100: green; 40-69: amber; 0-39: red.
-local function condition_color(pct)
-    if pct==nil then return "#6B778B" end
-    if pct>=70 then return "#69C9A1" end
-    if pct>=40 then return "#D7B56B" end
-    return "#CB7580"
+local function primary_tint(i,pct)
+    if not pct then return "#96A4BA" end
+    if i==2 then return "#8EBDF5" end
+    if i==3 then return "#E7BC78" end
+    if pct>=70 then return "#83DBB6" end
+    if pct>=40 then return "#E7BC78" end
+    return "#ED8998"
 end
-local function panel(w,x,y,width,height)
+local function text_style(w,tint,px,bold)
+    w:setStyleSheet("QLabel {background:transparent;border:0;color:"..tint..
+        ";font-family:'DejaVu Sans';font-size:"..px.."px;font-weight:"..(bold and "bold" or "normal")..";}")
+end
+local function rectangle(w,x,y,width,height,fill)
     w:move(math.floor(x),math.floor(y))
-    w:resize(math.max(1,math.floor(width)),math.max(1,math.floor(height)))
-    w:setStyleSheet("QLabel {background-color:#232938;"
-        .."border:1px solid #41485C;border-radius:4px;}")
+    w:resize(math.max(1,math.floor(width)),height)
+    w:setStyleSheet("QLabel {background-color:"..fill..";border:0;border-radius:2px;}")
     w:show()
 end
--- Three large inset bars and four equal compact need rows.
--- Life is threshold-colored, mana always blue, and available
--- strength = 100 - fatigue (no guessed absolute quantity).
-local function primary_tint(i,pct)
-    if i==1 then return condition_color(pct) end
-    if i==2 then return "#639EDB" end
-    return "#D8B671"
+local function meter(track,fill,x,y,width,height,pct,tint)
+    rectangle(track,x,y,width,height,"#354054")
+    local amount=pct and math.floor(width*math.max(0,math.min(1,pct/100))) or 0
+    if amount>0 then rectangle(fill,x,y,amount,height,tint) else fill:hide() end
 end
-local function draw_primary(i,x,y,width,height,reading,view)
-    local raw=tonumber(reading)
-    local pct=raw
-    if i==3 and raw then pct=math.max(0,math.min(100,100-raw)) end
+local function draw_primary(i,x,y,width,height,raw,view)
+    local pct,label,now,max=reading(i,raw,view)
     local track=S.widgets["track"..i]
     local fill=S.widgets["fill"..i]
     local title=S.widgets["gauge"..i]
     local value=S.widgets["value"..i]
-    panel(track,x,y,width,height)
-    track:setStyleSheet("QLabel {background-color:#181E2B;"
-        .."border:1px solid #424D64;border-radius:4px;}")
-    local name=GAUGES[i][2]
-    local label=pct and (math.floor(pct+0.5).."%") or "--"
-    -- Only display actual x/y when the official model exposes it.
-    local now,max=exact(GAUGES[i][1],view)
     local points=S.widgets["points"..i]
+    local name=GAUGES[i][2]
     local large=ctx.settings.rozmiar=="m" or ctx.settings.rozmiar=="xl"
     if large then
+        rectangle(track,x,y,width,height,"#181E2B")
         local xl=ctx.settings.rozmiar=="xl"
         local rail_y=xl and y or y+height/2
         local rail_h=xl and height or height/2
@@ -212,13 +275,13 @@ local function draw_primary(i,x,y,width,height,reading,view)
             fill:setStyleSheet("QLabel {background-color:"..tint..";border:0;border-radius:3px;}")
             fill:show()
         else fill:hide() end
-        local font=xl and 16 or 11
+        local font=xl and (width<136 and 12 or 16) or (width<136 and 8 or 11)
         local title_h=xl and 26 or 18
         local value_y=xl and y+27 or y+1
         local value_h=xl and 26 or 18
         local point_y=xl and y+55 or y+19
         local point_h=xl and 22 or 13
-        local point_font=xl and 12 or 8
+        local point_font=xl and (width<136 and 8 or 12) or 8
         local title_width=xl and width-12 or width*0.45-6
         place(title,x+6,y+(xl and 0 or 1),title_width,title_h,T.upper(name),"text")
         place(value,x+(xl and 6 or width*0.45),value_y,
@@ -231,63 +294,49 @@ local function draw_primary(i,x,y,width,height,reading,view)
         end
         return
     end
-    points:hide()
-    if i~=3 and now and max and width>=166 then
-        label=string.format("%d/%d %s",now,max,label)
-    end
-    local title_w=width<122 and 40 or 55
-    place(title,x+5,y+4,title_w,16,name,"text")
-    title:setStyleSheet("QLabel {background:transparent;color:#C2CCDC;"
-        .."border:0;font-family:'DejaVu Sans';font-size:7pt;}")
-    place(value,x+title_w,y+4,width-title_w-7,16,label,"text")
-    value:setStyleSheet("QLabel {background:transparent;color:#E4E9F2;"
-        .."border:0;font-family:'DejaVu Sans Mono';font-size:7pt;}")
-    local rail_x=x+6
-    local rail_y=y+height-13
-    local rail_w=math.max(1,width-12)
-    local rail_h=7
-    -- Inset rail and full-height, resource-specific fill.
-    -- These two labels sit above the panel but below text widgets.
-    local amount=pct and math.floor(rail_w*math.max(0,math.min(1,pct/100))) or 0
-    if amount>0 then
-        fill:move(math.floor(rail_x),math.floor(rail_y))
-        fill:resize(amount,rail_h)
-        fill:setStyleSheet("QLabel {background-color:"..primary_tint(i,pct)
-            ..";border:0;border-radius:2px;}")
-        fill:show()
-    else fill:hide() end
+    local tint=primary_tint(i,pct)
+    local tiny=width<100
+    local title_w=tiny and 23 or 44
+    local value_w=math.min(width-title_w,width<150 and 51 or 67)
+    if tiny then name=({"HP","MP","Sił"})[i] end
+    place(title,x,y,title_w,24,name,"text")
+    text_style(title,"#C5CFDF",tiny and 10 or 13)
+    place(value,x+width-value_w,y,value_w,24,label,"text")
+    text_style(value,tint,tiny and 11 or width<150 and 15 or 18,true)
+    local detail=now and max and string.format("%d/%d",now,max)
+    local space=width-title_w-value_w
+    if detail and space>=#detail*8 then
+        place(points,x+title_w,y,space,24,detail,"text")
+        text_style(points,"#96A4BA",12)
+    else points:hide() end
+    meter(track,fill,x,y+26,width,7,pct,tint)
 end
-local function draw_need(i,x,y,width,height,reading)
-    local raw=tonumber(reading)
-    local background=S.widgets["track"..i]
-    local bar=S.widgets["fill"..i]
-    local label=S.widgets["gauge"..i]
-    local value=S.widgets["need_value"..i]
-    panel(background,x,y,width,height)
-    background:setStyleSheet("QLabel {background-color:#1C2331;"
-        .."border:1px solid #3B465C;border-radius:2px;}")
-    local text=GAUGES[i][2]
-    local label_w=math.min(83,math.floor(width*0.53))
-    place(label,x+4,y,math.max(1,label_w),height,text,"text")
-    label:setStyleSheet("QLabel {background:transparent;color:#BFC9D7;"
-        .."border:0;font-family:'DejaVu Sans';font-size:6pt;}")
-    local value_w=27
-    place(value,x+width-value_w-4,y,value_w,height,
-        raw and (math.floor(raw+0.5).."%") or "--","text")
-    value:setStyleSheet("QLabel {background:transparent;color:#E3E8F0;"
-        .."border:0;font-family:'DejaVu Sans Mono';font-size:6pt;}")
-    local rail_x=x+label_w+7
-    local rail_w=math.max(1,width-label_w-value_w-15)
-    if raw and raw>0 then
-        local len=math.floor(rail_w*math.max(0,math.min(1,raw/100)))
-        if len>0 then
-            bar:move(math.floor(rail_x),math.floor(y+height-5))
-            bar:resize(len,3)
-            bar:setStyleSheet("QLabel {background-color:"..color(GAUGES[i][3])
-                ..";border:0;border-radius:2px;}")
-            bar:show()
-        else bar:hide() end
-    else bar:hide() end
+local function draw_need(i,x,y,width,raw,large)
+    local pct=tonumber(raw)
+    local warning=pct and ((i==6 and pct>=90) or (i==7 and pct>=50))
+    local tight=width<(large and 108 or 98)
+    local name=tight and ({"Wod.","Syt.","Cięż.","Pan."})[i-3] or GAUGES[i][2]
+    local label,value=S.widgets["gauge"..i],S.widgets["need_value"..i]
+    local track,fill=S.widgets["track"..i],S.widgets["fill"..i]
+    local label_w=tight and 30 or (large and 57 or 53)
+    local value_w=tight and 31 or (large and 48 or 39)
+    local bar_w=math.min(30,width-label_w-value_w-8)
+    local used=label_w+value_w+((bar_w>=16) and bar_w+8 or 0)
+    if width<used then
+        name=({"W","S","C","P"})[i-3]
+        label_w=math.max(10,width-value_w)
+        used=label_w+value_w
+    end
+    -- First/last readings align with the edges of the resource row.
+    x=x+math.floor((width-used)*(i-4)/3)
+    place(label,x,y,label_w,17,name,"text")
+    place(value,x+used-value_w,y,value_w,17,pct and math.floor(pct+0.5).."%" or "--","text")
+    local px=tight and 10 or large and 12 or 11
+    text_style(label,warning and "#ED8998" or "#A4B2C7",px)
+    text_style(value,warning and "#ED8998" or "#DAE3EF",px,warning)
+    if bar_w>=16 then
+        meter(track,fill,x+label_w+4,y+7,bar_w,3,pct,warning and "#ED8998" or "#7386A3")
+    else track:hide(); fill:hide() end
 end
 local function float_actions(width)
     local items=ctx.settings.akcje and combined_actions() or {}
@@ -423,29 +472,83 @@ resolve_exits=function()
     end
     return found
 end
-local function geometry(width)
-    local edge,gap=5,5
-    local narrow=width<900
-    local nav=narrow and 164 or 193
-    local needs=narrow and 174 or 191
-    local controls=narrow and 127 or 139
-    local stats=math.max(180,width-edge*2-gap*3-nav-needs-controls)
-    local nav_x=edge
-    local stats_x=nav_x+nav+gap
-    local needs_x=stats_x+stats+gap
-    local controls_x=needs_x+needs+gap
-    if ctx.settings.rozmiar=="m" or ctx.settings.rozmiar=="xl" then
-        return {nav_x=edge,nav=nav,stats_x=edge,stats=width-2*edge,
-            stats_y=4,stats_h=T.profile(ctx.settings).bar+8,
-            needs_x=edge+nav+gap,needs=width-2*edge-2*gap-nav-controls,
-            controls_x=width-edge-controls,controls=controls,
-            top_y=T.profile(ctx.settings).bar+14,top_h=53}
+-- Popups reuse the floating action area. Hide inactive children explicitly:
+-- showing a Geyser parent can also bring back children from its previous view.
+local function draw_popup(width,vitals,view,states)
+    local pool=S.menu_widgets
+    local is_menu=S.popup=="menu"
+    local count=is_menu and math.min(3,#S.specials) or 0
+    local w=math.min(324,width-16)
+    local h=is_menu and (194+24*count) or 65
+    local x,y=width-w-8,280-h
+    local pad=9
+    local inner=w-2*pad
+    S.floating:show()
+    for _,widget in pairs(S.floating_widgets) do widget:hide() end
+    for _,widget in pairs(pool) do widget:hide() end
+    S.action_count=0
+    rectangle(pool.menu_bg,x,y,w,h-3,"#222B3B")
+    local function cell(id,left,top,span,label,fg,hint)
+        local item=pool[id]
+        place(item,x+pad+left,y+top,span,22,label,"text",true)
+        item:setStyleSheet("QLabel {background-color:"..(hint and "#2C374A" or "#222B3B")..
+            ";color:"..fg..";border:0;border-radius:4px;font-family:'DejaVu Sans';font-size:12px;}"..
+            (hint and "QLabel:hover {background-color:#40506A;}" or ""))
+        if hint and type(item.setToolTip)=="function" then item:setToolTip(hint) end
     end
-    return {
-        nav_x=nav_x,nav=nav,stats_x=stats_x,stats=stats,
-        needs_x=needs_x,needs=needs,controls_x=controls_x,
-        controls=controls,top_y=4,top_h=53,
-    }
+    cell("menu_close",inner-24,5,24,"×","#DCE3EE","Zamknij")
+    if not is_menu then
+        local i=S.popup
+        local raw=vitals[GAUGES[i][1]]
+        local _,label,now,max=reading(i,raw,view)
+        local detail=now and max and string.format("Punkty  %d / %d",now,max) or "Punkty  —"
+        if i==3 then detail="Zmęczenie  "..(tonumber(raw) and math.floor(tonumber(raw)+0.5).."%" or "—") end
+        cell("menu_title",0,5,inner-28,GAUGES[i][2].."   "..label,"#DCE3EE")
+        cell("detail",0,31,inner,detail,"#BFCBE1")
+        return
+    end
+    cell("menu_title",0,5,inner-28,"ChimeraVIP  ·  Opcje","#DCE3EE")
+    local function toggle(id,left,top,span,label,on)
+        local state=on==true and "włączone" or on==false and "wyłączone" or "stan nieznany"
+        local mark=on==true and "● " or on==false and "○ " or "? "
+        cell(id,left,top,span,mark..label,on==true and "#83DBB6" or "#ADB9CD",label..": "..state)
+    end
+    toggle("kompas",0,31,inner,"Kompas na belce",states.kompas)
+    local mode=states.mode or "—"
+    cell("control1",0,57,inner,"Tryb ataku  ·  "..mode,"#E7BC78","Tryb ataku: "..mode)
+    local half=math.floor((inner-4)/2)
+    for i=2,6 do
+        toggle("control"..i,((i-2)%2)*(half+4),83+math.floor((i-2)/2)*26,
+            half,BUTTONS[i].label,states[i])
+    end
+    toggle("akcje",half+4,135,half,"Akcje lokacji",states.akcje)
+    local third=math.floor((inner-8)/3)
+    for i=7,9 do
+        cell("control"..i,(i-7)*(third+4),163,third,BUTTONS[i].label,
+            i==9 and "#C3A9E8" or "#C3CCDD",BUTTONS[i].command)
+    end
+    for i=1,count do
+        local cmd=S.specials[i]
+        cell("special"..i,0,189+(i-1)*24,inner,"↳ "..cmd,"#E7BC78",cmd)
+    end
+end
+local function draw_compass(left,top,exits)
+    local function direction(id,cmd,symbol,x,y,w,h,px)
+        local item=S.widgets[id]
+        if not ctx.settings.kompas then item:hide(); return end
+        local lit=cmd=="" or exits[cmd]==true
+        place(item,x,y,w,h,symbol,"text")
+        text_style(item,lit and "#86E7BC" or "#4A5363",px,lit)
+        item:echo(compass_html(symbol,lit))
+        if cmd~="" and type(item.setToolTip)=="function" then
+            item:setToolTip(cmd..(lit and " (dostępne)" or " (brak wyjścia)"))
+        end
+    end
+    for i,e in ipairs(EXITS) do
+        direction("exit"..i,e[1],e[2],left+((i-1)%3)*21,top+math.floor((i-1)/3)*17,20,16,11)
+    end
+    direction("exit_up","gora","↑",left+68,top+2,22,22,15)
+    direction("exit_down","dol","↓",left+68,top+26,22,22,15)
 end
 -- Build a deterministic frame key before touching Qt widgets. The
 -- 1.5s official-status fallback still checks state, but no longer repaints
@@ -473,45 +576,26 @@ local function stable_key(value,depth,seen)
     seen[value]=nil
     return "{"..table.concat(out,",").."}"
 end
-local function frame_signature(width,view,exits,vitals)
-    local status=ctx:use("status_bar")
-    local model=nil
-    if status and type(status.model)=="function" then
-        local ok,value=pcall(status.model)
-        if ok then model=value end
-    end
-    local lamp=ctx:use("lamp")
-    local lamp_state=nil
-    if lamp and type(lamp.state)=="function" then
-        local ok,value=pcall(lamp.state)
-        if ok then lamp_state=value end
-    end
-    local vip=rawget(_G,"chimera_vip")
-    local combat_colors=nil
-    if vip and vip.settings and type(vip.settings.is_module_enabled)=="function" then
-        local ok,value=pcall(vip.settings.is_module_enabled,vip.settings,"combat_colors",true)
-        if ok then combat_colors=value end
-    end
+local function frame_signature(width,view,exits,vitals,states)
     local snapshot={
         width=width,height=HEIGHT,size=ctx.settings.rozmiar,
-        actions_visible=ctx.settings.akcje,
+        actions_visible=ctx.settings.akcje,compass=ctx.settings.kompas,popup=S.popup,
         room=gmcp.room(),group=gmcp.group(),view=view,
         exits=exits,vitals=vitals,progress=S.exp_progress,
         actions=ctx.settings.akcje and combined_actions() or {},
-        status=model,lamp=lamp_state,combat_colors=combat_colors,
+        options=states,
     }
     return stable_key(snapshot,7,{})
 end
 local function draw_footer(view)
     if not S.built then return end
-    HEIGHT=T.profile(ctx.settings).height
-    local width=tonumber((getMainWindowSize())) or 1200
-    -- Client window widths below 640 cannot fit four panels
-    -- with readable labels; the supported laptop range is 760+.
-    width=math.max(640,width)
+    local profile=T.profile(ctx.settings)
+    HEIGHT=profile.height
+    local width=math.max(320,tonumber((getMainWindowSize())) or 1200)
     local exits=resolve_exits()
     local vitals=current_vitals()
-    local signature=frame_signature(width,view,exits,vitals)
+    local states=S.popup=="menu" and menu_state() or nil
+    local signature=frame_signature(width,view,exits,vitals,states)
     if S.footer_signature==signature then return end
     S.footer_signature=signature
     if S.footer_height~=HEIGHT or S.footer_width~=width then
@@ -521,142 +605,42 @@ local function draw_footer(view)
         if S.footer_height~=HEIGHT then setBorderBottom(HEIGHT) end
         S.footer_height,S.footer_width=HEIGHT,width
     end
-    local g=geometry(width)
+    local large=ctx.settings.rozmiar=="m" or ctx.settings.rozmiar=="xl"
+    local edge=width>=640 and 12 or 6
+    local gap=width>=760 and 22 or width>=550 and 14 or 6
+    local lower_y=large and profile.bar+14 or 6
+    local left=edge+(ctx.settings.kompas and 90+gap or 0)
+    local right=width-edge-32-gap
+    local space=right-left
     local bg=S.widgets.hud_background
-    bg:move(0,0)
-    bg:resize(width,HEIGHT)
-    bg:setStyleSheet("QLabel {background-color:#1B2030;border:0;"
-        .."border-top:2px solid #535E77;}")
-    bg:show()
-    panel(S.widgets.section_exits,g.nav_x,g.top_y,g.nav,g.top_h)
-    panel(S.widgets.section_stats,g.stats_x,g.stats_y or g.top_y,g.stats,g.stats_h or g.top_h)
-    panel(S.widgets.section_needs,g.needs_x,g.top_y,g.needs,g.top_h)
-    panel(S.widgets.section_controls,g.controls_x,g.top_y,g.controls,g.top_h)
-    -- Compass: 3x3 directions, arrows to its right and a narrow
-    -- nonstandard-exit column. No overlapping rectangles.
-    for i,e in ipairs(EXITS) do
-        local exists=e[1]=="" or exits[e[1]]==true
-        local w=S.widgets["exit"..i]
-        local x=g.nav_x+7+((i-1)%3)*19
-        local y=g.top_y+6+math.floor((i-1)/3)*13
-        place(w,x,y,18,12,e[2],exists and "mint" or "muted")
-        w:setStyleSheet("QLabel {background:transparent;border:0;color:"
-            ..(exists and "#86E7BC" or "#4A5363")
-            ..";font-family:'DejaVu Sans Mono';font-weight:"
-            ..(exists and "bold" or "normal")..";font-size:7pt;}")
-        w:echo(compass_html(e[2],exists))
-    end
-    for _,entry in ipairs({{"exit_up","gora","↑",0},{"exit_down","dol","↓",1}}) do
-        local w=S.widgets[entry[1]]
-        local lit=exits[entry[2]]==true
-        place(w,g.nav_x+67,g.top_y+11+entry[4]*20,
-            26,16,entry[3],lit and "mint" or "muted")
-        w:setStyleSheet("QLabel {background:transparent;border:0;color:"
-            ..(lit and "#86E7BC" or "#4A5363")
-            ..";font-family:'DejaVu Sans';font-weight:"
-            ..(lit and "bold" or "normal")..";font-size:10pt;}")
-        w:echo(compass_html(entry[3],lit))
-        if type(w.setToolTip)=="function" then
-            w:setToolTip(entry[2]..(lit and " (dostępne)" or " (brak wyjścia)"))
-        end
-    end
-    local specials=current_special_exits()
-    S.specials=specials
-    local sx=g.nav_x+97
-    local sw=math.max(1,g.nav-102)
-    local header=S.widgets.special1
-    -- The label of a room exit is shortened only visually.
+    rectangle(bg,0,0,width,HEIGHT,"#1C2330")
+    bg:setStyleSheet("QLabel {background-color:#1C2330;border:0;border-top:1px solid #3C465B;}")
+    draw_compass(edge,lower_y,exits)
+    local more=S.widgets.more
+    place(more,width-edge-32,lower_y+5,32,40,"•••","text")
+    more:setStyleSheet("QLabel {background-color:"..(S.popup=="menu" and "#333B50" or "#1C2330")..
+        ";border:0;border-radius:4px;color:#BECAE0;font-size:15px;}"..
+        "QLabel:hover {background-color:#354156;color:#C3A9E8;}")
+    if type(more.setToolTip)=="function" then more:setToolTip("ChimeraVIP · Opcje i przejścia") end
+    -- S keeps its 76 px border. M and XL retain full-width bars and large type.
+    local start=large and edge or left
+    local span=large and width-edge*2 or space
+    local cell=math.floor((span-2*gap)/3)
     for i=1,3 do
-        local w=S.widgets["special"..i]
-        local cmd=specials[i]
-        if cmd then
-            local short=#cmd>14 and cmd:sub(1,11).."..." or cmd
-            place(w,sx,g.top_y+16+(i-1)*12,sw,11,short,"peach")
-            w:setStyleSheet("QLabel {background:transparent;border:0;color:#DABF9F;"
-                .."font-family:'DejaVu Sans Mono';font-size:6pt;}")
-            if type(w.setToolTip)=="function" then w:setToolTip(cmd) end
-        else w:hide() end
+        draw_primary(i,start+(i-1)*(cell+gap),6,cell,profile.bar,vitals[GAUGES[i][1]],view)
     end
-    -- Three full, tinted resource bars share the central panel.
-    local pad=7
-    local cell=(g.stats-2*pad)/3
-    for i=1,3 do
-        draw_primary(i,g.stats_x+pad+(i-1)*cell,(g.stats_y or g.top_y)+6,
-            cell-6,T.profile(ctx.settings).bar,vitals[GAUGES[i][1]],view)
+    for i=4,7 do
+        draw_need(i,left+math.floor((i-4)*space/4),lower_y+(large and 16 or 36),
+            math.floor(space/4),vitals[GAUGES[i][1]],large)
     end
-    -- Four identically sized, *stacked* need indicators.
-    local need_pad=4
-    local row_w=g.needs-need_pad*2
-    for offset=1,4 do
-        local i=offset+3
-        draw_need(i,g.needs_x+need_pad,g.top_y+3+(offset-1)*12,
-            row_w,11,vitals[GAUGES[i][1]])
-    end
-    -- The old EXP widget pool (8) is no longer a main gauge.
-    S.widgets.track8:hide()
-    S.widgets.fill8:hide()
-    S.widgets.gauge8:hide()
     draw_experience(width,vitals)
-    -- Official state model controls visual feedback.
-    local official_model=nil
-    local sb=ctx:use("status_bar")
-    if sb and type(sb.model)=="function" then
-        local ok,value=pcall(sb.model)
-        if ok and type(value)=="table" then official_model=value end
+    if S.popup then
+        S.specials=current_special_exits()
+        draw_popup(width,vitals,view,states)
+    else
+        float_actions(width)
+        for _,item in pairs(S.menu_widgets) do item:hide() end
     end
-    local states={}
-    if official_model then
-        for _,toggle in ipairs(official_model.toggles or {}) do
-            if toggle.command=="/autowsparcie" then states[2]=toggle.on
-            elseif toggle.command=="/autopogon" then states[3]=toggle.on end
-        end
-        if official_model.collect then states[4]=official_model.collect.on end
-    end
-    local lamp=ctx:use("lamp")
-    if lamp and type(lamp.state)=="function" then
-        local ok,state=pcall(lamp.state)
-        if ok and type(state)=="table" then states[5]=state.lit end
-    end
-    local vip=rawget(_G,"chimera_vip")
-    if vip and vip.settings and type(vip.settings.is_module_enabled)=="function" then
-        local ok,result=pcall(vip.settings.is_module_enabled,vip.settings,"combat_colors",true)
-        if ok then states[6]=result end
-    end
-    local controls_pad=4
-    local cellw=(g.controls-2*controls_pad)/3
-    for i,button in ipairs(BUTTONS) do
-        local w=S.widgets["control"..i]
-        local state=states[i]
-        local symbol=button[1]
-        local tooltip=button[3]
-        local fg=state==true and "#A4F3CF" or
-            state==false and "#798599" or "#C6CEDC"
-        local background=state==true and "#2A4A41" or "#293143"
-        local border=state==true and "#54957E" or "#465169"
-        if i==1 then
-            background="#45382E"
-            fg="#E9C28D"
-            border="#A48256"
-            if official_model and official_model.mode then
-                symbol=official_model.mode=="Atak" and "⚔" or "⛨"
-                tooltip=button[3]..": "..official_model.mode
-            end
-        elseif state~=nil then
-            tooltip=button[3]..": "..(state and "włączone" or "wyłączone")
-        elseif i<=6 then
-            tooltip=button[3]..": stan nieznany"
-        end
-        local col=(i-1)%3
-        local line=math.floor((i-1)/3)
-        place(w,g.controls_x+controls_pad+col*cellw,
-            g.top_y+3+line*16,cellw-3,14,symbol,"text")
-        w:setStyleSheet("QLabel {background-color:"..background
-            ..";color:"..fg..";border:1px solid "..border
-            ..";border-radius:3px;font-family:'DejaVu Sans';font-size:10pt;}"
-            .."QLabel:hover {background-color:#39415C;border-color:#D0BBEA;}")
-        if type(w.setToolTip)=="function" then w:setToolTip(tooltip) end
-    end
-    float_actions(width)
 end
 
 return {available=available, build=build, draw=draw_footer, resolve_exits=resolve_exits}

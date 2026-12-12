@@ -19,6 +19,7 @@ return {
         czcionka={type="number",default=7,min=6,max=24,label="Czcionka Kondycji (pt)",order=3},
         rozmiar={type="enum",values={"s","m","xl"},default="s",label="Rozmiar HUD",order=5},
         akcje={type="boolean",default=true,label="Plywajace akcje lokacji",order=4},
+        kompas={type="boolean",default=false,label="Kompas na belce",order=6},
         pacholek_before={type="enum",values={"unknown","on","off"},default="unknown",hidden=true},
     },
     setup=function(ctx)
@@ -36,7 +37,7 @@ return {
         local actions=modules.actions(ctx,S,T,gmcp,locations,
             function() return footer.resolve_exits() end,
             function() if schedule then schedule() end end)
-        footer=modules.footer(ctx,S,T,gmcp,actions,generation)
+        footer=modules.footer(ctx,S,T,gmcp,actions,generation,function() schedule() end)
         local conditions=modules.conditions(ctx,S,T,team)
         -- Public resolver shared by the visible Kondycje and /vz /vza /vrza.
         -- It always consults official team.view(), including in official HUD mode.

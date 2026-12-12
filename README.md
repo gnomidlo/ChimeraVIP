@@ -1,7 +1,7 @@
 # ChimeraVIP
 
 Pastelowa nakladka na **oficjalne skrypty Chimery 5.0** dla Mudleta.
-Serwer: `chimera.co.pl:2300`. Wersja ChimeraVIP: **0.215**.
+Serwer: `chimera.co.pl:2300`. Wersja ChimeraVIP: **0.216**.
 Audyt źródeł oficjalnej Chimery: **5.0.1** (testy integracyjne w Mudlecie nadal potrzebne).
 
 W 0.183 wylaczono stary renderer Kondycji na Chimerze 5, dodano cache klatek HUD i jedno zrodlo znacznikow /vz, /vza, /vrza.
@@ -41,19 +41,38 @@ a 0.179 automatycznie synchronizuje wtyczki i kończy restart.
 Możesz nadal sprawdzić ich stan przez `/cvip v5`; ręczne
 `/cvip v5 instaluj` pozostaje wyłącznie opcją awaryjną.
 
-## Interfejs i powrot do oryginalu
+## Interfejs i powrót do oryginału
+
+### Dolna belka VIP od 0.216
+
+Kliknij **•••** przy prawej krawędzi belki. W menu możesz zmienić tryb ataku,
+przełączyć autowsparcie, autopogoń, zbieranie, lampę, kolory walki i akcje lokacji.
+Znajdziesz tam też MBindy, ustawienia, powrót do oficjalnego HUD-u i do trzech
+nietypowych przejść z bieżącej lokacji. Po zamknięciu menu przez **×** lub **•••**
+wraca lista akcji lokacji. Skróty do akcji i przejść działają niezależnie od menu.
+
+**Kompas na belce** jest domyślnie wyłączony. Włącz go w menu, aby przypiąć
+kierunki po lewej stronie. Profil zapamiętuje ten wybór. Podświetlone kierunki,
+w tym góra i dół, można kliknąć.
+
+Kliknij życie, manę lub siły, aby rozwinąć szczegóły. Na wąskiej belce S
+procent ma pierwszeństwo przed punktami. W drugim wierszu widać nawodnienie
+(Woda), sytość, ciężar i panikę. Ciężar od 90% i panika od 50% zmieniają kolor.
+Pasek EXP nadal pokazuje nadwyżkę ponad 100%.
+
+### Rozmiary
 
 Od **0.181** wybierz rozmiar przez `/cvip s`, `/cvip m` lub `/cvip xl`.
 Wybór jest zapisywany i pozostaje po restarcie:
 
 | Komenda | Footer | Kondycje |
 | --- | --- | --- |
-| `/cvip s` | Dotychczasowy kompaktowy układ | 7 pt |
+| `/cvip s` | Równowaga, kompaktowa belka z trzema paskami nad potrzebami | 7 pt |
 | `/cvip m` | Paski w dolnej połowie pola, wartości nad nimi, tekst WIELKIMI LITERAMI | 11 pt |
 | `/cvip xl` | Paski wypełniające pola, procent i punkty na ich tle | 16 pt |
 
-M i XL mają szeroki rząd trzech zasobów nad kompasem, potrzebami i przyciskami;
-footer zajmuje odpowiednio 148 i 164 px (S: 76 px). W wąskich Kondycjach
+M i XL mają szeroki rząd trzech zasobów nad potrzebami i opcjonalnym kompasem.
+Belka zajmuje odpowiednio 148 i 164 px (S: 76 px). W wąskich Kondycjach
 pasek HP trafia do osobnej linii. Komendy nie przestawiają natywnych okien,
 nie włączają wyłączonych Kondycji, ale wybierają tryb HUD VIP.
 Własna czcionka pozostaje dostępna w ustawieniach (6–24 pt); ponowne wybranie
@@ -74,8 +93,8 @@ nie jest uruchamiany na Chimera 5. Wlasne Kondycje stosuja
 oficjalne litery drużyny (`letter`, również z lukami) i numery NPC (`number`), wyswietlaja druzyne, pachołkow, ogluszenie,
 cel ataku, przeciwnikow, osoby na lokacji i nieaktywnych walczacych `[X]`.
 
-Przyciski wywoluja oficjalne komendy:
-`/tryb_ataku`, `/autowsparcie`, `/autopogon`, `/zbieranie`,
+Menu korzysta z oficjalnych komend
+`/tryb_ataku`, `/autowsparcie`, `/autopogon`, `/zbieranie tak|nie`,
 `/lampa`, `/mbind`, a akcje lokacji wykonuja API `locations.run_action()`.
 Skroty VIP `/vz NUMER`, `/vza LITERA`, `/vrza LITERA LITERA`
 korzystaja z oznaczen z aktualnych Kondycji; oficjalne `/z` i `/za`
@@ -175,7 +194,7 @@ postepu dostarczy wartosc wyzsza niz 100; w przeciwnym razie nie ma
 wiarygodnych danych o nadwyzce. /cvhud oficjalny cofa zmiany.
 
 
-## Quiet HUD 0.173 — ostateczny uklad
+## Quiet HUD 0.173 — historyczny układ sprzed 0.216
 
 Footer w Geyser ma stale 76 px. W gornej czesci: roza wiatrow z
 gora/dolem na prawo, skrocone wyjscia nietypowe, duze paski **zycie**,
