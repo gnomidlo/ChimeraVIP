@@ -107,11 +107,19 @@ function M:commit(owner,items)
         end
         entry.warned={}
         if best and diff<=7200 then
-            entry.warned=(old.items[best].warned or {})
+            entry.warned=U.deep_copy(old.items[best].warned or {})
+            if not entry.imminent then
+                local remaining=self:remaining(entry)
+                for _,threshold in ipairs({5,15,30,60,180}) do
+                    if remaining>threshold*60 then entry.warned[threshold]=nil end
+                end
+                if remaining>0 then entry.warned[-1]=nil end
+            end
             used[best]=true
         end
     end
     self.data.owners[id]={name=owner.name,items=items,last_scan=now()}
+    if self.failed_reads then self.failed_reads[id]=nil end
     self:save()
 end
 function M:clear_timeout()
@@ -121,7 +129,7 @@ end
 -- Only familiar effect sections count as evidence that the game answered.
 local effects_headers={
     ["specjalizacje:"]=true,["kamienie milowe:"]=true,
-    ["zmienione umiejetnosci:"]=true,["kradziez zycia:"]=true,
+    ["zmienione cechy:"]=true,["zmienione umiejetnosci:"]=true,["kradziez zycia:"]=true,
 }
 
 function M:finish_capture()
@@ -156,6 +164,7 @@ function M:finish_batch()
     self.batch=nil
     self:clear_timeout()
     local report={}
+    self.failed_reads={}
     local all_markers=batch.markers==#batch.owners-1 and not batch.out_of_order
     for _,owner in ipairs(batch.owners) do
         local items=batch.results[owner.id]
@@ -164,6 +173,7 @@ function M:finish_batch()
             self:commit(owner,items)
             report[#report+1]=label..": "..#items.." szt."
         else
+            self.failed_reads[owner.id]=label
             report[#report+1]=label..": brak pewnego odczytu"
         end
     end
@@ -193,10 +203,14 @@ function M:scan()
     -- An empty final effects response may not have a usable Mudlet prompt.
     -- Repeat the first named marker after all effects as an explicit boundary.
     batch.tail=batch.owners[2]
-    if batch.tail then commands[#commands+1]="parozkaz "..batch.tail.id.." cechy" end
+    if batch.tail then commands[#commands+1]="parozkaz "..batch.tail.id.." cechy"
+    else commands[#commands+1]="cechy" end
     self.batch=batch
     self.response_timer=tempTimer(12,function()
-        if M.batch==batch then M:finish_batch() end
+        if M.batch==batch then
+            -- No boundary: preserve any unconfirmed snapshot.
+            M:finish_batch()
+        end
     end)
     note("Skanuje "..#batch.owners.." postaci.")
     U.action_links({{"Przerwij","/magia przerwij"}})
@@ -295,6 +309,17 @@ end
 function M:on_batch_line(s,possessive,prompt)
     local batch=self.batch
     local block=batch.block
+    -- Solo scan ends on the own cechy response. The stats module may
+    -- already have reformatted its progress header before this trigger.
+    if not batch.tail then
+        local header=U.normalize(s)
+        if header:match("^poczyni") or header:match("^nie poczyni")
+            or header:match("^postepy:%s*") then
+            self:close_block()
+            self:finish_batch()
+            return
+        end
+    end
     local label,traits=s:match("^%s*(.-) jest (.-)%.%s*$")
     -- Unlike combat chatter, the cechy reply has six descriptive traits
     -- (the final pair is joined by 'i'). Only expected names are accepted.
@@ -317,6 +342,8 @@ function M:on_batch_line(s,possessive,prompt)
     if not block then return end
     local header=U.normalize(s)
     if prompt then
+        -- Solo waits for the explicit cechy boundary (including empty magic).
+        if not batch.tail then return end
         -- A prompt after the cechy reply alone is not an effects result.
         if block.magic or block.saw_effect_line then
             self:close_block()
@@ -333,7 +360,7 @@ function M:on_batch_line(s,possessive,prompt)
     if effects_headers[header] then
         if block.in_magic then
             self:close_block()
-            if not batch.tail and batch.last_index==#batch.owners then self:finish_batch() end
+            if not batch.tail then self:finish_batch() end
         else
             block.in_effects=true
         end
@@ -359,7 +386,11 @@ function M:on_line(raw,prompt)
         self.capture={owner={id="@",name=self:self_name(),self=true},items={},names=0}
         local capture=self.capture
         self.response_timer=tempTimer(5,function()
-            if M.capture==capture then M.capture=nil;M.response_timer=nil end
+            if M.capture==capture then
+                if not capture.invalidated and #capture.items>0 and capture.names==#capture.items and not capture.pending then
+                    M:finish_capture()
+                else M.capture=nil;M.response_timer=nil end
+            end
         end)
         return
     end
@@ -469,6 +500,13 @@ function M:report(mode)
             pad(self:format_item(r.item),tw).."  "..p().text_muted..
             pad(r.id=="@" and "JA" or r.owner,ow).."  "..p().text..r.item.name.."\n")
     end
+    if #rows==0 then
+        local known=true
+        for id in pairs(self:present()) do
+            if not self.data.owners[id] or (self.failed_reads and self.failed_reads[id]) then known=false end
+        end
+        hecho(p().text_muted..(known and "  Brak magicznych przedmiotow.\n" or "  Brak potwierdzonych danych o przedmiotach.\n"))
+    end
     if limit<#rows then hecho(p().text_muted.."  Pozostale: "..(#rows-limit).." przedmiotow\n") end
     local oldest,missing=nil,{}
     local present=self:present()
@@ -478,6 +516,12 @@ function M:report(mode)
         else missing[#missing+1]=label end
     end
     hecho(p().text_muted.."  Najstarszy skan: "..(oldest and os.date("%d.%m %H:%M",oldest) or "brak").." | Czasy przyblizone\n")
+    local stale={}
+    for id,label in pairs(self.failed_reads or {}) do
+        if present[id] and self.data.owners[id] then stale[#stale+1]=label end
+    end
+    table.sort(stale)
+    if #stale>0 then hecho(p().yellow.."  Nieaktualny odczyt: "..table.concat(stale,", ").."\n") end
     table.sort(missing)
     if #missing>0 then hecho(p().yellow.."  Brak odczytu: "..table.concat(missing,", ").."\n") end
     U.action_links({{mode=="full" and "Skrocona" or "Pelna lista",mode=="full" and "/magia" or "/magia pelna"},
