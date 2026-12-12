@@ -1,3 +1,14 @@
+## 0.215
+
+- Magia: skan solo potwierdza odczyt przez `efekty`, a nastepnie `cechy`, takze bez promptu i bez magicznych przedmiotow.
+- Niepelny odczyt pozostawia poprzednie dane i oznacza je jako nieaktualne.
+- Odswiezenie trwalosci ponownie uzbraja odpowiednie alarmy.
+
+## 0.214
+
+- Pierwsza instalacja pobiera pliki z jednego commita, sprawdza ich integralnosc i moze wznowic prace po nieudanej podmianie.
+- Zapis ustawien sprawdza wynik zapisu i zachowuje ostatni poprawny plik. Wadliwe dane sa zachowywane do odzyskania.
+
 ## 0.207
 
 - Kowalstwo: zwiezly komunikat o braku metalowych czesci nadajacych sie do obrobki.

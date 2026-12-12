@@ -19,6 +19,12 @@ jobs:
 
       - name: Validate release metadata and Lua syntax
         run: lua5.1 tools/release_check.lua
+      - name: Test settings persistence and recovery
+        run: lua5.1 tools/settings_test.lua
+      - name: Test first installation and generated package
+        run: |
+          lua5.1 tools/sync_loader.lua --check
+          lua5.1 tools/loader_test.lua
       - name: Test container amounts
         run: lua5.1 tools/containers_test.lua
       - name: Test skills and abilities

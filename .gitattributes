@@ -1,0 +1,4 @@
+# Manifest checks the exact bytes shipped by GitHub.
+*.lua text eol=lf
+VERSION text eol=lf
+packages/ChimeraVIP.xml text eol=lf
