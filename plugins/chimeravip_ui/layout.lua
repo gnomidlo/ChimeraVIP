@@ -62,6 +62,7 @@ return function(ctx,S,T)
         if type(setFontSize)=="function" then setFontSize(WINDOW,ctx.settings.czcionka or 7) end
     end
     local function restore()
+        S.popup=nil
         if S.root then S.root:hide() end
         if S.floating then S.floating:hide() end
         if S.opened then hide(WINDOW) end

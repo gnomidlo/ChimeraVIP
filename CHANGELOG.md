@@ -1,3 +1,10 @@
+## 0.216
+
+- Dolna belka VIP ma szersze paski życia, many i sił. Kliknięcie zasobu pokazuje szczegóły. Rozmiary S, M i XL zachowują poprzednią wysokość.
+- Menu ••• zawiera opcje, tryb ataku i nietypowe wyjścia. Kompas jest domyślnie ukryty, a jego widoczność zapamiętuje profil. Kierunki bez wyjścia są nieaktywne.
+- Woda, sytość, ciężar i panika mieszczą się w jednym wierszu. Ciężar od 90% i panika od 50% są wyróżnione.
+- Po zamknięciu menu wracają akcje lokacji. Dotychczasowe skróty do akcji i przejść pozostają dostępne.
+
 ## 0.215
 
 - Magia: skan solo potwierdza odczyt przez `efekty`, a nastepnie `cechy`, takze bez promptu i bez magicznych przedmiotow.

@@ -12,21 +12,21 @@ local EXITS = {
     {"poludniowy-zachod","SW"},{"poludnie","S"},{"poludniowy-wschod","SE"},
 }
 local GAUGES = {
-    {"hp","życie","hp"},{"mana","mana","mp"},
-    {"fatigue","siły","zm"},{"thirst","pragnienie","blue"},
-    {"hunger","głód","mint"},{"encumbrance","obciążenie","peach"},
-    {"panic","panika","rose"},{"progress","EXP","lavender"},
+    {"hp","Życie","hp"},{"mana","Mana","mp"},
+    {"fatigue","Siły","zm"},{"thirst","Woda","blue"},
+    {"hunger","Sytość","mint"},{"encumbrance","Ciężar","peach"},
+    {"panic","Panika","rose"},{"progress","EXP","lavender"},
 }
 local BUTTONS = {
-    {"⚔","/tryb_ataku","Tryb ataku"},
-    {"⬡","/autowsparcie","Autowsparcie"},
-    {"➤","/autopogon","Autopogoń"},
-    {"♣","/zbieranie","Zbieranie"},
-    {"✦","/lampa","Lampa"},
-    {"◐","@kolory","Kolorowanie walki"},
-    {"⌨","/mbind","MBindy"},
-    {"⚙","/cvhud ustawienia","Ustawienia"},
-    {"↶","/cvhud oficjalny","Oficjalny HUD"},
+    {command="/tryb_ataku",label="Tryb ataku"},
+    {command="/autowsparcie",label="Autowsparcie"},
+    {command="/autopogon",label="Autopogoń"},
+    {command="/zbieranie",label="Zbieranie"},
+    {command="/lampa",label="Lampa"},
+    {command="@kolory",label="Kolory walki"},
+    {command="/mbind",label="MBindy"},
+    {command="/cvhud ustawienia",label="Ustawienia"},
+    {command="/cvhud oficjalny",label="Oficjalny HUD"},
 }
 local function clean(value)
     return tostring(value == nil and "?" or value):gsub("[<>\r]", "")

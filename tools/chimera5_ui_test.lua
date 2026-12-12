@@ -1,4 +1,4 @@
--- ChimeraVIP 0.173: Geyser HUD layout and behaviour regression, Lua 5.1.
+-- ChimeraVIP 0.216: Geyser HUD layout and behaviour regression, Lua 5.1.
 local handlers,commands,timers,aliases={},{},{},{}
 local widgets,fonts,printed={},{},{}
 local windows,fg,border={},nil,0
@@ -37,7 +37,7 @@ local function element(name)
 end
 Geyser={
     Container={new=function(_,props) return element(props.name) end},
-    Label={new=function(_,props,parent) assert(parent);return element(props.name) end},
+    Label={new=function(_,props,parent) local w=element(props.name);w.parent=assert(parent);return w end},
 }
 function getMainWindowSize() return main_width,800 end
 function getColumnCount(name) assert(name=="chimeravip_kondycje"); return kondycje_columns end
@@ -138,63 +138,73 @@ local function overlap(a,b)
     return a.x<b.x+b.width and b.x<a.x+a.width
         and a.y<b.y+b.height and b.y<a.y+a.height
 end
+local function within(item,rect)
+    return item.x>=rect.x and item.y>=rect.y and item.width>0 and item.height>0
+        and item.x+item.width<=rect.x+rect.width and item.y+item.height<=rect.y+rect.height
+end
 local function geometry()
-    assert(border==76,"HUD must be exactly 76px")
-    local footer_panels={"section_exits","section_stats","section_needs","section_controls"}
-    for _,name in ipairs(footer_panels) do
-        local panel=w(name)
-        assert(not panel.hidden and panel.y==4 and panel.height==53,
-            "Panel has wrong height: "..name)
-    end
-    for i=1,#footer_panels do
-        for j=i+1,#footer_panels do
-            assert(not overlap(w(footer_panels[i]),w(footer_panels[j])),
-                "Top-level footer panels overlap")
-        end
-    end
     local foot=w("hud_background")
-    assert(foot.width==main_width and foot.height==76)
+    assert(foot.width==main_width and foot.height==border)
+    assert(not w("more").hidden and w("more").text:find("•••",1,true))
+    local visible={}
     for name,item in pairs(widgets) do
-        if name:match("^chimeravip2_1_") and
-            not name:match("^chimeravip2_1_action") and
-            not name:match("^chimeravip2_1_badge") and
-            not item.hidden and item.x then
-            assert(item.x>=0 and item.y>=0 and item.width>0 and item.height>0
-                and item.x+item.width<=main_width
-                and item.y+item.height<=76,
-                "Widget outside footer: "..name)
+        if name:match("^chimeravip2_1_") and item.parent==widgets.chimeravip2_footer_1
+            and not item.hidden and item.x and item~=foot then
+            assert(within(item,foot),"Widget outside footer: "..name)
+            -- Background and fill overlap by design. Everything else in S must be disjoint.
+            if border==76 and not name:match("_fill%d+$") and not name:match("_exp_") then
+                for _,prev in ipairs(visible) do
+                    assert(not overlap(prev,item),"Overlap "..prev.name.." and "..name.." at "..main_width)
+                end
+                visible[#visible+1]=item
+            end
         end
     end
     for i=1,9 do
-        assert(not overlap(w("exit"..i),w("exit_up")),
-            "Up arrow intersects compass")
-        assert(not overlap(w("exit"..i),w("exit_down")),
-            "Down arrow intersects compass")
+        assert(w("exit"..i).hidden==not ctx.settings.kompas,"Compass visibility mismatch")
+        assert(w("control"..i).hidden,"Option leaked onto the footer")
     end
+    assert(w("exit_up").hidden==not ctx.settings.kompas and w("exit_down").hidden==not ctx.settings.kompas)
     for i=1,3 do
-        local s=w("special"..i)
-        if not s.hidden then
-            assert(not overlap(s,w("exit_up")) and
-                not overlap(s,w("exit_down")),"special exit intersects arrow")
+        local rail=w("track"..i)
+        if i>1 then assert(not overlap(rail,w("track"..(i-1)))) end
+        if not w("fill"..i).hidden then assert(within(w("fill"..i),rail)) end
+        if border==76 then
+            assert(rail.height==7 and rail.width==w("track1").width)
+            assert(rail.y>=w("value"..i).y+w("value"..i).height)
         end
     end
-    -- Every need is a separate, equal, non-overlapping row.
     for i=4,7 do
-        local row=w("track"..i)
-        assert(row.height==11,"Need row is not 11px: "..i)
-        assert(row.x>=w("section_needs").x and
-            row.x+row.width<=w("section_needs").x+w("section_needs").width)
-        if i>4 then assert(not overlap(row,w("track"..(i-1))),
-            "Need rows overlap") end
+        assert(w("gauge"..i).y==w("gauge4").y,"Needs must use one row")
+        assert(w("need_value"..i).y+w("need_value"..i).height<=w("exp_label").y)
     end
     local rail=w("exp_track")
-    assert(rail.y==65 and rail.height==7,"EXP not at the very bottom")
-    assert(not overlap(rail,w("exp_label")) and not overlap(rail,w("exp_percent")),
-        "EXP bar intersects label or percent")
+    assert(rail.y==border-11 and rail.height==7,"EXP not at the very bottom")
+    assert(not overlap(rail,w("exp_label")) and not overlap(rail,w("exp_percent")))
     assert(rail.x+rail.width<w("exp_percent").x,"EXP value is behind bar")
-    assert(w("section_needs").y+w("section_needs").height<=rail.y,
-        "PANIKA is covered by EXP")
 end
+local function click(name)
+    local item=w(name)
+    assert(not item.hidden and item.click,"Missing visible target: "..name)
+    item.click(); flush()
+    assert(api.active(),"Click failed: "..name)
+end
+local function check_menu()
+    assert(not w("menu_bg").hidden and w("action_bg").hidden)
+    local bg=w("menu_bg")
+    assert(within(bg,{x=0,y=0,width=main_width,height=280}))
+    local visible={}
+    for _,item in pairs(widgets) do
+        if item.parent==widgets.chimeravip2_floating_1 and not item.hidden and item~=bg then
+            assert(within(item,bg),"Popup item out of bounds: "..item.name)
+            for _,prev in ipairs(visible) do assert(not overlap(item,prev),item.name.." overlaps "..prev.name) end
+            visible[#visible+1]=item
+        end
+    end
+end
+assert(border==76 and plugin.settings.kompas.default==false)
+assert(w("exit2").hidden and w("control2").hidden and w("special1").hidden)
+geometry()
 assert(api.active() and fonts.chimeravip_kondycje==7)
 -- A no-op room notification (and the status fallback poll) must not
 -- repaint Geyser when the official model/GMCP are unchanged.
@@ -202,15 +212,65 @@ local idle_paints=paint_calls
 handlers["chimera.room.changed"]()
 flush()
 assert(paint_calls==idle_paints,"Unchanged HUD unnecessarily repainted Geyser")
--- The same cache must not hide real changes in official toggle state.
+-- Closing the menu stops the HUD from redrawing for invisible options.
 support=false
-handlers["chimera.room.changed"]()
-flush()
-assert(paint_calls>idle_paints and w("control2").tooltip:find("wyłączone",1,true),
-    "Status change was hidden by the footer render cache")
+handlers["chimera.room.changed"](); flush()
+assert(paint_calls==idle_paints)
+click("more")
+check_menu()
+assert(w("control2").tooltip:find("wyłączone",1,true))
+local open_paints=paint_calls
 support=true
-handlers["chimera.room.changed"]()
-flush()
+handlers["chimera.room.changed"](); flush()
+assert(paint_calls>open_paints and w("control2").tooltip:find("włączone",1,true))
+assert(w("control1").text:find("Atak",1,true))
+official_model.mode="Atak i rozkaz"
+handlers["chimera.room.changed"](); flush()
+assert(w("control1").text:find("Atak i rozkaz",1,true))
+assert(w("control3").tooltip:find("wyłączone",1,true))
+assert(w("control5").tooltip:find("włączone",1,true))
+assert(w("control6").tooltip:find("włączone",1,true))
+w("action1").click(); w("badge1").click()
+assert(#called==0,"A covered action fired through the menu")
+for i,command in ipairs({"/tryb_ataku","/autowsparcie","/autopogon","/zbieranie nie","/lampa"}) do
+    click("control"..i)
+    assert(aliases[#aliases]==command,command)
+end
+official_model.collect.on=false
+click("control4")
+assert(aliases[#aliases]=="/zbieranie tak")
+official_model.collect.on=nil
+click("control4")
+assert(aliases[#aliases]=="/zbieranie" and w("menu_bg").hidden,"Unknown collection state must not be inverted")
+official_model.collect.on=true
+click("more")
+local colors_toggled=0
+chimera_vip.settings.toggle_module=function(_,key)
+    assert(key=="combat_colors"); colors_toggled=colors_toggled+1
+end
+click("control6"); assert(colors_toggled==1)
+click("akcje"); assert(ctx.settings.akcje==false)
+click("menu_close"); assert(widgets.chimeravip2_floating_1.hidden)
+click("more"); click("akcje"); assert(ctx.settings.akcje==true)
+local full_width=w("track1").width
+click("kompas")
+assert(ctx.settings.kompas and not w("exit2").hidden and w("track1").width<full_width)
+click("more")
+assert(w("control2").hidden and not w("action1").hidden and w("menu_bg").hidden)
+w("exit6").click(); w("exit_down").click()
+assert(#called==0,"Inactive directions dispatched a command")
+click("exit_up"); click("exit2")
+assert(#called==2 and called[1]=="gora" and called[2]=="polnoc")
+called={}
+click("value1")
+assert(w("detail").text:find("969 / 969",1,true) and w("control2").hidden)
+click("fill3")
+assert(w("detail").text:find("20%",1,true),"Energy details must use actual fatigue")
+click("menu_close")
+for i,command in ipairs({"/mbind","/cvhud ustawienia","/cvhud oficjalny"}) do
+    click("more"); click("control"..(i+6))
+    assert(w("menu_bg").hidden and aliases[#aliases]==command)
+end
 -- One authoritative fresh team.view() mapping for the drawing and aliases.
 assert(chimera_vip.ui.resolve_target("member","A")=="ally")
 assert(chimera_vip.ui.resolve_target("member","@")=="me")
@@ -387,18 +447,19 @@ kondycje_columns=72
 handlers["sysWindowResizeEvent"]()
 flush()
 geometry()
-assert(w("gauge1").text:find("życie",1,true))
-assert(w("gauge2").text:find("mana",1,true))
-assert(w("gauge3").text:find("siły",1,true))
-assert(w("value1").text:find("969/969 100%",1,true))
-assert(w("value2").text:find("120/120 100%",1,true))
+assert(w("gauge1").text:find("Życie",1,true))
+assert(w("gauge2").text:find("Mana",1,true))
+assert(w("gauge3").text:find("Siły",1,true))
+assert(w("points1").text:find("969/969",1,true) and w("value1").text:find("100%",1,true))
+assert(w("points2").text:find("120/120",1,true) and w("value2").text:find("100%",1,true))
+assert(w("points3").hidden,"No invented absolute energy")
 assert(w("value3").text:find("80%",1,true),
     "Available energy must be 100 - fatigue")
-assert(w("fill1").css:find("#69C9A1",1,true),"Full life should be mint green")
-assert(w("fill2").css:find("#639EDB",1,true),"Mana MUST stay blue at 100%")
-assert(w("fill3").css:find("#D8B671",1,true),"Available energy should be amber")
+assert(w("fill1").css:find("#83DBB6",1,true),"Full life should be mint green")
+assert(w("fill2").css:find("#8EBDF5",1,true),"Mana MUST stay blue at 100%")
+assert(w("fill3").css:find("#E7BC78",1,true),"Available energy should be amber")
 assert(w("fill1").height==7 and w("fill2").height==7)
-for i,name in ipairs({"pragnienie","głód","obciążenie","panika"}) do
+for i,name in ipairs({"Woda","Sytość","Ciężar","Panika"}) do
     assert(w("gauge"..(i+3)).text:find(name,1,true),name)
 end
 assert(w("need_value4").text:find("96%",1,true))
@@ -426,14 +487,6 @@ assert(w("exit_up").text:find("<font color='#86E7BC'><b>↑</b></font>",1,true),
     "Available up arrow must be green and bold")
 assert(w("exit_down").text:find("<font color='#4A5363'>↓</font>",1,true),
     "Unavailable down arrow must be dim without bold")
-assert(w("special1").text:find("wejdz",1,true))
-assert(w("control1").text:find("⚔",1,true))
-assert(w("control1").tooltip:find("Atak",1,true))
-assert(w("control2").tooltip:find("włączone",1,true))
-assert(w("control3").tooltip:find("wyłączona",1,true)
-    or w("control3").tooltip:find("wyłączone",1,true))
-assert(w("control5").tooltip:find("włączone",1,true))
-assert(w("control6").tooltip:find("włączone",1,true))
 assert(not w("action_bg").hidden)
 assert(w("badge1").text:find(">1</b>",1,true),"Action badge must show #1")
 assert(w("badge1").css:find("#71658C",1,true),"Lavender badge style missing")
@@ -448,7 +501,10 @@ assert(type(chimera_vip.context_action.run)=="function")
 assert(chimera_vip.ui.special_exit(1)==true)
 assert(#called==1 and called[1]=="wejdz do piwnicy",
     "Special exit #1 did not dispatch current GMCP exit")
-w("special1").click()
+click("more")
+assert(w("special1").text:find("wejdz",1,true))
+click("special1")
+assert(w("menu_bg").hidden and not w("action1").hidden)
 assert(#called==2 and called[2]==called[1],
     "Click and custom keybind must dispatch the same special exit")
 assert(chimera_vip.ui.special_exit(2)==false and
@@ -472,10 +528,12 @@ w("badge1").click()
 assert(#called==5 and called[5]==1,"Clicking numbered badge did not run action")
 -- When room changes BEFORE the next render, stale visible exit actions
 -- must never be sent by the user-supplied keybind.
+click("more")
 room={id="next",exits={polnoc="somewhere",gora="up"}}
 assert(chimera_vip.ui.special_exit(1)==false)
 w("special1").click()
 assert(#called==5,"Old room's special exit was sent from stale widget")
+click("menu_close")
 -- 0.181: presets change presentation in place, never reconstruct the HUD.
 local theme=dofile("plugins/chimeravip_ui/theme.lua")
 assert(theme.upper("żółć ąęśźń") == "ŻÓŁĆ ĄĘŚŹŃ")
@@ -487,15 +545,12 @@ for _,size in ipairs({"m","xl","s","xl","m"}) do
     assert(fonts.chimeravip_kondycje==theme.profiles[size].font)
     assert(api.active() and border==theme.profiles[size].height)
     assert(widgets.chimeravip2_footer_1==original_root and chimera_vip.ui.special_exit==original_special)
-    for _,width in ipairs({640,760,900,1200,1440}) do
+    for _,width in ipairs({320,400,508,640,760,900,1200,1440}) do
         main_width=width
         handlers.sysWindowResizeEvent(); flush()
         assert(api.active(),"Preset failed on resize: "..size)
+        geometry()
         if size~="s" then
-            local panels={"section_exits","section_stats","section_needs","section_controls"}
-            for i=1,#panels do
-                for j=i+1,#panels do assert(not overlap(w(panels[i]),w(panels[j])),"Preset panels overlap") end
-            end
             for i=1,3 do
                 local track,fill=w("track"..i),w("fill"..i)
                 assert(track.height==theme.profiles[size].bar)
@@ -535,7 +590,7 @@ assert(not chimera_vip.ui.set_size("invalid"))
 chimera_vip.ui.set_size("s"); flush()
 main_width=1200; kondycje_columns=72
 handlers.sysWindowResizeEvent(); flush(); geometry()
-assert(w("points1").hidden and fonts.chimeravip_kondycje==7,"S did not restore legacy presentation")
+assert(not w("points1").hidden and fonts.chimeravip_kondycje==7,"S failed to restore compact view")
 location_actions={}
 assert(chimera_vip.ui.room_action(1)==false)
 w("action1").click()
@@ -654,23 +709,47 @@ handlers["gmcp.Char.Vitals"]()
 flush()
 assert(w("value3").text:find("35%",1,true),"Energy inversion not updated")
 -- Natural resize, before switching to the official HUD.
-for _,width in ipairs({760,900,1024,1200,1440}) do
-    main_width=width
-    handlers["sysWindowResizeEvent"]()
-    flush()
-    assert(api.active(),"HUD crashed on resize")
-    geometry()
+for _,pinned in ipairs({false,true}) do
+    ctx:set("kompas",pinned); flush()
+    for _,width in ipairs({320,360,400,508,640,760,900,1024,1200,1440}) do
+        main_width=width
+        handlers["sysWindowResizeEvent"](); flush()
+        assert(api.active(),"HUD crashed on resize")
+        geometry()
+        if width==760 and not pinned then
+            assert(w("track1").width>=210 and not w("points1").hidden,"Wasted space at laptop width")
+        end
+        click("more"); check_menu(); click("menu_close")
+    end
 end
+for _,pair in ipairs({{0,"#ED8998"},{39,"#ED8998"},{40,"#E7BC78"},{69,"#E7BC78"},{70,"#83DBB6"},{100,"#83DBB6"}}) do
+    vitals.hp=pair[1]; handlers["chimera.char.vitals"](vitals); flush()
+    assert(w("value1").css:find(pair[2],1,true) and w("fill1").hidden==(vitals.hp==0))
+end
+vitals.panic=50; vitals.encumbrance=90; vitals.mana=nil; vitals.fatigue=nil
+handlers["chimera.char.vitals"](vitals); flush()
+assert(w("need_value6").css:find("#ED8998") and w("gauge7").css:find("#ED8998"))
+assert(w("value2").text:find("--",1,true) and w("fill2").hidden and w("fill3").hidden)
+room={id="three",exits={a="one",b="two",c="three"}}
+click("more"); check_menu()
+assert(not w("special3").hidden)
+room={id="swap",exits={d="four"}}
+local prior=#called
+w("special1").click()
+assert(#called==prior,"Stale slot executed a different exit")
+click("menu_close")
 location_actions={}
 room={id="empty",exits={polnoc="north"}}
 handlers["chimera.room.changed"]()
 flush()
 assert(w("action_bg").hidden or widgets["chimeravip2_floating_1"].hidden)
+click("more")
 commands.cvhud("oficjalny")
 assert(not api.active() and border==0)
 commands.cvhud("vip")
 flush()
 assert(api.active())
+assert(w("menu_bg").hidden and w("control1").hidden,"Popup survived HUD switch")
 ctx.cleanup()
 assert(not api.active() and widgets["chimeravip2_floating_1"].hidden)
 assert(chimera_vip.map_action._runner==nil and chimera_vip.map_action._status==nil,
@@ -689,4 +768,4 @@ assert(chimera_vip.ui.room_action(1)==true and aliases[#aliases]=="naps",
 assert(chimera_vip.map_action:run()==true and aliases[#aliases]=="/wlm",
     "Persisted map default should survive plugin reload")
 ctx.cleanup()
-print("PASS 0.176: local persistence, numbered clickable Geyser actions, command/alias/sequence, stale safety")
+print("PASS 0.216: simplified HUD, menu, compass, local persistence, numbered clickable Geyser actions, command/alias/sequence, stale safety")

@@ -169,6 +169,8 @@ windows.mapper={x=900,y=0,width=340,height=400,dock="right",visible=true}
 windows[W]={x=900,y=400,width=340,height=280,dock="right",visible=true}
 local mapper=copy(windows.mapper)
 local ctx,api=start()
+assert(ctx.settings.kompas==false)
+ctx:set("kompas",true); flush()
 assert(not opens[W],"existing VIP window was re-docked")
 assert(not windows.chimera_pacholek.visible and not config:get("henchman_window","okno"))
 assert(config:get("chimeravip_ui","pacholek_before")=="on")
@@ -253,6 +255,7 @@ for _,dock in ipairs({"floating","left","right"}) do
         assert(windows[W][key]==expected[key],"cold start lost "..key.." for "..dock)
         assert(windows.mapper[key]==mapper[key],"cold start moved mapper: "..key)
     end
+    assert(ctx.settings.kompas==true,"cold start lost compass preference")
     assert(windows[W].font==19 and border==164,"cold start lost custom font/preset")
     assert(not windows.chimera_pacholek or not windows.chimera_pacholek.visible)
 end
