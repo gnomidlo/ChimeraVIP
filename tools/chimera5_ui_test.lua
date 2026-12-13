@@ -1,4 +1,4 @@
--- ChimeraVIP 0.216: Geyser HUD layout and behaviour regression, Lua 5.1.
+-- ChimeraVIP 0.217: Geyser HUD layout and behaviour regression, Lua 5.1.
 local handlers,commands,timers,aliases={},{},{},{}
 local widgets,fonts,printed={},{},{}
 local windows,fg,border={},nil,0
@@ -108,7 +108,7 @@ chimera_vip={settings={is_module_enabled=function(self,name)
     return name=="combat_colors"
 end}}
 dofile("src/features/context_action.lua")
-local ctx={state={},settings={mode="vip",kondycje=true,czcionka=7,akcje=true}}
+local ctx={state={},settings={mode="vip",kondycje=true,czcionka=7,akcje=true,kompas=false}}
 function ctx:use(n)
     return ({gmcp=gmcp_api,team=team,locations=locations,status_bar=status_bar,lamp=lamp})[n]
 end
@@ -151,8 +151,8 @@ local function geometry()
         if name:match("^chimeravip2_1_") and item.parent==widgets.chimeravip2_footer_1
             and not item.hidden and item.x and item~=foot then
             assert(within(item,foot),"Widget outside footer: "..name)
-            -- Background and fill overlap by design. Everything else in S must be disjoint.
-            if border==76 and not name:match("_fill%d+$") and not name:match("_exp_") then
+            -- Only the fill and centered numbers share a resource rail.
+            if not name:match("_fill%d+$") and not name:match("_points%d+$") and not name:match("_exp_") then
                 for _,prev in ipairs(visible) do
                     assert(not overlap(prev,item),"Overlap "..prev.name.." and "..name.." at "..main_width)
                 end
@@ -169,14 +169,22 @@ local function geometry()
         local rail=w("track"..i)
         if i>1 then assert(not overlap(rail,w("track"..(i-1)))) end
         if not w("fill"..i).hidden then assert(within(w("fill"..i),rail)) end
-        if border==76 then
-            assert(rail.height==7 and rail.width==w("track1").width)
-            assert(rail.y>=w("value"..i).y+w("value"..i).height)
+        local value,points=w("value"..i),w("points"..i)
+        assert(rail.width==w("track1").width and rail.x==w("track1").x)
+        assert(rail.width>=110 and rail.width<=364 and rail.height>=16)
+        assert(value.x>rail.x+rail.width and value.y==rail.y)
+        if not points.hidden then
+            assert(within(points,rail) and points.width==rail.width and points.y==rail.y)
         end
     end
+    assert(w("passage_right").x-w("passage_left").x+1==110)
     for i=4,7 do
-        assert(w("gauge"..i).y==w("gauge4").y,"Needs must use one row")
         assert(w("need_value"..i).y+w("need_value"..i).height<=w("exp_label").y)
+    end
+    if main_width>=680 then
+        assert(w("gauge4").y==w("gauge5").y and w("gauge6").y==w("gauge7").y)
+        assert(w("gauge4").x==w("gauge6").x and w("gauge5").x==w("gauge7").x)
+        assert(w("gauge6").y>w("gauge4").y and w("gauge4").x>w("value1").x)
     end
     local rail=w("exp_track")
     assert(rail.y==border-11 and rail.height==7,"EXP not at the very bottom")
@@ -202,7 +210,7 @@ local function check_menu()
         end
     end
 end
-assert(border==76 and plugin.settings.kompas.default==false)
+assert(border==76 and plugin.settings.kompas.default==true)
 assert(w("exit2").hidden and w("control2").hidden and w("special1").hidden)
 geometry()
 assert(api.active() and fonts.chimeravip_kondycje==7)
@@ -252,9 +260,9 @@ click("control6"); assert(colors_toggled==1)
 click("akcje"); assert(ctx.settings.akcje==false)
 click("menu_close"); assert(widgets.chimeravip2_floating_1.hidden)
 click("more"); click("akcje"); assert(ctx.settings.akcje==true)
-local full_width=w("track1").width
+local nav_before=w("passage_left").x
 click("kompas")
-assert(ctx.settings.kompas and not w("exit2").hidden and w("track1").width<full_width)
+assert(ctx.settings.kompas and not w("exit2").hidden and w("passage_left").x>nav_before)
 click("more")
 assert(w("control2").hidden and not w("action1").hidden and w("menu_bg").hidden)
 w("exit6").click(); w("exit_down").click()
@@ -265,7 +273,7 @@ called={}
 click("value1")
 assert(w("detail").text:find("969 / 969",1,true) and w("control2").hidden)
 click("fill3")
-assert(w("detail").text:find("20%",1,true),"Energy details must use actual fatigue")
+assert(w("menu_title").text:find("20%",1,true),"Energy details must use actual fatigue")
 click("menu_close")
 for i,command in ipairs({"/mbind","/cvhud ustawienia","/cvhud oficjalny"}) do
     click("more"); click("control"..(i+6))
@@ -450,15 +458,15 @@ geometry()
 assert(w("gauge1").text:find("Życie",1,true))
 assert(w("gauge2").text:find("Mana",1,true))
 assert(w("gauge3").text:find("Siły",1,true))
-assert(w("points1").text:find("969/969",1,true) and w("value1").text:find("100%",1,true))
-assert(w("points2").text:find("120/120",1,true) and w("value2").text:find("100%",1,true))
+assert(w("points1").text:find("969 / 969",1,true) and w("value1").text:find("100%",1,true))
+assert(w("points2").text:find("120 / 120",1,true) and w("value2").text:find("100%",1,true))
 assert(w("points3").hidden,"No invented absolute energy")
 assert(w("value3").text:find("80%",1,true),
     "Available energy must be 100 - fatigue")
-assert(w("fill1").css:find("#83DBB6",1,true),"Full life should be mint green")
-assert(w("fill2").css:find("#8EBDF5",1,true),"Mana MUST stay blue at 100%")
-assert(w("fill3").css:find("#E7BC78",1,true),"Available energy should be amber")
-assert(w("fill1").height==7 and w("fill2").height==7)
+assert(w("fill1").css:find("#315E51",1,true),"Full life should be mint green")
+assert(w("fill2").css:find("#34577B",1,true),"Mana MUST stay blue at 100%")
+assert(w("fill3").css:find("#705B38",1,true),"Available energy should be amber")
+assert(w("fill1").height==16 and w("fill2").height==16)
 for i,name in ipairs({"Woda","Sytość","Ciężar","Panika"}) do
     assert(w("gauge"..(i+3)).text:find(name,1,true),name)
 end
@@ -545,33 +553,24 @@ for _,size in ipairs({"m","xl","s","xl","m"}) do
     assert(fonts.chimeravip_kondycje==theme.profiles[size].font)
     assert(api.active() and border==theme.profiles[size].height)
     assert(widgets.chimeravip2_footer_1==original_root and chimera_vip.ui.special_exit==original_special)
-    for _,width in ipairs({320,400,508,640,760,900,1200,1440}) do
+    for _,width in ipairs({320,359,360,400,508,549,550,640,679,680,760,849,850,900,1200,1440,2560}) do
         main_width=width
         handlers.sysWindowResizeEvent(); flush()
         assert(api.active(),"Preset failed on resize: "..size)
         geometry()
-        if size~="s" then
-            for i=1,3 do
-                local track,fill=w("track"..i),w("fill"..i)
-                assert(track.height==theme.profiles[size].bar)
-                assert(fill.height==(size=="xl" and track.height or track.height/2))
-                assert(fill.y==(size=="xl" and track.y or track.y+track.height/2))
-                assert(fill.width<=track.width)
-                local text={w("gauge"..i),w("value"..i),w("points"..i)}
-                for a=1,3 do
-                    local item=text[a]
-                    assert(item.x>=track.x and item.x+item.width<=track.x+track.width)
-                    assert(item.y>=track.y and item.y+item.height<=track.y+track.height)
-                    for b=a+1,3 do assert(not overlap(item,text[b]),"Preset text overlaps") end
-                end
-            end
-            assert(w("gauge1").text:find("ŻYCIE",1,true))
-            assert(w("points1").text:find("969 / 969",1,true))
-            assert(w("points3").text:find("PKT: —",1,true),"No invented energy points")
-            assert(w("exp_track").y==border-11)
-            assert(original_root.y==-border and original_root.height==border)
-            assert(widgets.chimeravip2_floating_1.y==-border-280)
+        local extra=width<360 and 98 or width<550 and 77 or width<680 and 21 or 0
+        assert(border==theme.profiles[size].height+extra)
+        for i=1,3 do
+            local rail,fill=w("track"..i),w("fill"..i)
+            assert(rail.height==theme.profiles[size].bar and fill.height==rail.height)
+            assert(rail.y==fill.y and fill.width<=rail.width)
         end
+        assert(w("gauge1").text:find(size=="m" and "ŻYCIE" or "Życie",1,true))
+        assert(w("points1").text:find("969 / 969",1,true))
+        assert(w("points3").hidden,"No invented energy points")
+        assert(w("exp_track").y==border-11)
+        assert(original_root.y==-border and original_root.height==border)
+        assert(widgets.chimeravip2_floating_1.y==-border-280)
     end
 end
 -- Uppercase is presentation-only; links retain the original game IDs.
@@ -708,10 +707,99 @@ vitals.fatigue=65
 handlers["gmcp.Char.Vitals"]()
 flush()
 assert(w("value3").text:find("35%",1,true),"Energy inversion not updated")
+-- The accepted layout with real-shaped GMCP: room exits are keys, stamina
+-- comes from our own Group.State entry, fatigue stays a percentage.
+do
+    local prev_room,prev_vitals,prev_group,prev_raw=room,vitals,gmcp_api.group,_G.gmcp
+    local prev_self,prev_called=view.self,called
+    called={}
+    local me={id="X",self=1,hp=2086,maxhp=2100,mana=1078,maxmana=1100,stamina=125,maxstamina=160}
+    local group={members={{id="C",self=0,stamina=80,maxstamina=140},me}}
+    view.self={id="X",name="Xochitl",attackers={}}
+    gmcp_api.group=function() return group end
+    room={id="bagna",exits={skarbiec="treasury",wyjscie="outside"}}
+    vitals={hp=99,mana=98,fatigue=22,thirst=99,hunger=99,encumbrance=24,progress=36}
+    local function refresh()
+        handlers["chimera.room.info"]();flush()
+        assert(api.active());geometry()
+    end
+    refresh()
+    local x,span,y=w("track1").x,w("track1").width,w("track1").y
+    local function stable()
+        assert(w("track1").x==x and w("track1").width==span and w("track1").y==y,
+            "special exits must not move any resource")
+    end
+    assert(w("passage1").tooltip=="skarbiec" and w("passage2").tooltip=="wyjscie")
+    assert(not w("passage2").css:find("#453725",1,true))
+    assert(w("exit_up").x<w("passage_left").x and w("passage_right").x<w("gauge1").x)
+    for i,pair in ipairs({{"2086 / 2100","99%"},{"1078 / 1100","98%"},{"125 / 160","78%"}}) do
+        assert(not w("points"..i).hidden and w("points"..i).text:find(pair[1],1,true))
+        assert(w("value"..i).text:find(pair[2],1,true))
+    end
+    assert(w("need_value7").text:find("—",1,true),"unknown panic must not be zero")
+    click("points3")
+    assert(w("detail").text:find("125 / 160",1,true) and w("menu_title").text:find("22%",1,true))
+    click("menu_close")
+    click("passage1");click("passage2")
+    assert(called[1]=="skarbiec" and called[2]=="wyjscie")
+    me.stamina=80; vitals.fatigue=50; handlers["chimera.group.state"]();flush()
+    assert(w("points3").text:find("80 / 160",1,true) and w("fill3").width==math.floor(span/2))
+    me.stamina=0; vitals.fatigue=100; refresh()
+    assert(w("points3").text:find("0 / 160",1,true) and w("fill3").hidden)
+    me.maxstamina=0; refresh()
+    assert(w("points3").hidden and w("value3").text:find("0%",1,true))
+    group.members={}
+    refresh()
+    for i=1,3 do assert(w("points"..i).hidden and not w("value"..i).hidden) end
+    room={id="forest",exits={polnoc=false}}
+    refresh();stable()
+    assert(w("passage1").hidden and w("passage2").hidden and w("passage3").hidden)
+    w("passage1").click();assert(#called==2)
+    _G.gmcp={Room={Info={id="forest",exits={wejscie=false,wyjscie="outside"}}}}
+    refresh();stable()
+    assert(w("passage1").text:find("wejscie",1,true) and w("passage1").css:find("#453725",1,true))
+    assert(not w("passage2").css:find("#453725",1,true))
+    ctx:set("kompas",false);flush()
+    assert(w("exit2").hidden and not w("passage1").hidden)
+    click("passage1");assert(called[3]=="wejscie")
+    ctx:set("kompas",true);flush();stable()
+    room={id="forest",instance=2,exits={polnoc="north",wejscie="next"}}
+    w("passage1").click();assert(#called==3,"stale click in another instance")
+    refresh();stable()
+    assert(w("passage2").hidden,"do not mix instance exits")
+    room={id="hub",exits={brama="1",most="2",tunel="3",wejscie="4",wyjscie="5"}}
+    refresh();stable()
+    assert(w("passage2").text:find("wejscie",1,true) and w("passage3").text:find("+3",1,true))
+    for i,expected in ipairs({"brama","most","tunel"}) do
+        assert(chimera_vip.ui.special_exit(i) and called[#called]==expected)
+    end
+    click("passage2");assert(called[#called]=="wejscie")
+    click("passage3");check_menu()
+    assert(w("special4").text:find("wejscie",1,true))
+    click("special5");assert(called[#called]=="wyjscie" and w("menu_bg").hidden)
+    for i=1,10 do room.exits["drzwi "..i]=false end
+    refresh();stable()
+    click("more");check_menu();click("special1");check_menu()
+    local before_page=#called
+    w("next_exits").click()
+    w("special1").click();assert(#called==before_page,"do not select an unseen exit during pagination")
+    flush();check_menu()
+    local next_cmd=w("special1").tooltip
+    click("special1");assert(called[#called]==next_cmd)
+    click("passage3");click("next_exits")
+    room={id="other",exits={"poludnie",{command="wejdz do lasu"},{direction="dol"}}}
+    local before=#called
+    w("special1").click();assert(#called==before)
+    refresh();stable()
+    assert(w("menu_bg").hidden and w("passage1").tooltip=="wejdz do lasu" and w("passage2").hidden)
+    room,vitals,gmcp_api.group,_G.gmcp=prev_room,prev_vitals,prev_group,prev_raw
+    view.self,called=prev_self,prev_called
+    refresh()
+end
 -- Natural resize, before switching to the official HUD.
 for _,pinned in ipairs({false,true}) do
     ctx:set("kompas",pinned); flush()
-    for _,width in ipairs({320,360,400,508,640,760,900,1024,1200,1440}) do
+    for _,width in ipairs({320,359,360,400,508,549,550,640,679,680,760,849,850,900,1024,1200,1440,2560}) do
         main_width=width
         handlers["sysWindowResizeEvent"](); flush()
         assert(api.active(),"HUD crashed on resize")
@@ -768,4 +856,4 @@ assert(chimera_vip.ui.room_action(1)==true and aliases[#aliases]=="naps",
 assert(chimera_vip.map_action:run()==true and aliases[#aliases]=="/wlm",
     "Persisted map default should survive plugin reload")
 ctx.cleanup()
-print("PASS 0.216: simplified HUD, menu, compass, local persistence, numbered clickable Geyser actions, command/alias/sequence, stale safety")
+print("PASS 0.217: simplified HUD, menu, compass, local persistence, numbered clickable Geyser actions, command/alias/sequence, stale safety")

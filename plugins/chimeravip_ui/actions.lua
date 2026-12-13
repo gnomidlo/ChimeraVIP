@@ -167,9 +167,8 @@ local function delete_action(roomid,id)
     end
     return false
 end
-local function current_special_exits()
-    if not resolve_exits then return {} end
-    local exits=resolve_exits()
+local function current_special_exits(exits)
+    exits=exits or resolve_exits()
     local normal={gora=true,dol=true}
     for _,entry in ipairs(EXITS) do normal[entry[1]]=true end
     local result={}
