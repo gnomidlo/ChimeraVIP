@@ -1,7 +1,7 @@
 # ChimeraVIP
 
 Pastelowa nakladka na **oficjalne skrypty Chimery 5.0** dla Mudleta.
-Serwer: `chimera.co.pl:2300`. Wersja ChimeraVIP: **0.216**.
+Serwer: `chimera.co.pl:2300`. Wersja ChimeraVIP: **0.217**.
 Audyt źródeł oficjalnej Chimery: **5.0.1** (testy integracyjne w Mudlecie nadal potrzebne).
 
 W 0.183 wylaczono stary renderer Kondycji na Chimerze 5, dodano cache klatek HUD i jedno zrodlo znacznikow /vz, /vza, /vrza.
@@ -43,41 +43,51 @@ Możesz nadal sprawdzić ich stan przez `/cvip v5`; ręczne
 
 ## Interfejs i powrót do oryginału
 
-### Dolna belka VIP od 0.216
+### Dolna belka VIP od 0.217 — Aksamit 02A
 
-Kliknij **•••** przy prawej krawędzi belki. W menu możesz zmienić tryb ataku,
-przełączyć autowsparcie, autopogoń, zbieranie, lampę, kolory walki i akcje lokacji.
-Znajdziesz tam też MBindy, ustawienia, powrót do oficjalnego HUD-u i do trzech
-nietypowych przejść z bieżącej lokacji. Po zamknięciu menu przez **×** lub **•••**
-wraca lista akcji lokacji. Skróty do akcji i przejść działają niezależnie od menu.
+Po lewej stronie znajdziesz kompas z klikalnymi kierunkami oraz strzałkami
+góra i dół. Obok jest **stała kolumna przejść o szerokości 110 px**.
+Gdy w lokacji nie ma nietypowych wyjść, kolumna zostaje pusta, a paski
+pozostają na swoim miejscu.
 
-**Kompas na belce** jest domyślnie wyłączony. Włącz go w menu, aby przypiąć
-kierunki po lewej stronie. Profil zapamiętuje ten wybór. Podświetlone kierunki,
-w tym góra i dół, można kliknąć.
+Kliknij nazwę przejścia, aby z niego skorzystać. **`wejscie`** i **`wejście`**
+wyróżnia złoty kolor i ikona bramy. Jeśli wyjść jest więcej niż trzy, belka
+pokazuje dwa z nich, w tym wejście do mini-dungeonu. Kliknij **+N pozostałe**,
+aby zobaczyć pełną listę. Skróty zachowują kolejność alfabetyczną.
 
-Kliknij życie, manę lub siły, aby rozwinąć szczegóły. Na wąskiej belce S
-procent ma pierwszeństwo przed punktami. W drugim wierszu widać nawodnienie
-(Woda), sytość, ciężar i panikę. Ciężar od 90% i panika od 50% zmieniają kolor.
-Pasek EXP nadal pokazuje nadwyżkę ponad 100%.
+Trzy paski pokazują życie, manę i siły. Na środku każdego widać bieżące
+i maksymalne punkty, a po prawej procent z `Char.Vitals`. Siły to
+`100 − zmęczenie`. Punkty pochodzą z danych własnej postaci w drużynie
+(`hp`, `mana`, `stamina` i ich maksima), a dla życia także z Kondycji.
+Jeśli gra nie podaje punktów, pozostaje sam procent. Kliknij pasek,
+aby sprawdzić, ilu punktów brakuje.
+
+Woda, sytość, ciężar i panika zajmują dwie kolumny po prawej.
+Ciężar od 90% i panika od 50% zmieniają kolor. Dolny pasek EXP
+nadal pokazuje nadwyżkę ponad 100%.
+
+W menu **•••** przy prawej krawędzi znajdziesz tryb ataku, autowsparcie,
+autopogoń, zbieranie, lampę, kolory walki, akcje lokacji, MBindy, ustawienia,
+przejścia i powrót do oficjalnego HUD-u. **Kompas na belce** jest domyślnie
+włączony. Profil zachowuje wcześniejszy wybór. Ukrycie kompasu pozostawia
+kolumnę przejść. Zamknięcie menu przez **×** lub **•••** przywraca akcje lokacji.
 
 ### Rozmiary
 
-Od **0.181** wybierz rozmiar przez `/cvip s`, `/cvip m` lub `/cvip xl`.
-Wybór jest zapisywany i pozostaje po restarcie:
+Rozmiar zapisuje się w profilu i pozostaje po restarcie.
 
-| Komenda | Footer | Kondycje |
-| --- | --- | --- |
-| `/cvip s` | Równowaga, kompaktowa belka z trzema paskami nad potrzebami | 7 pt |
-| `/cvip m` | Paski w dolnej połowie pola, wartości nad nimi, tekst WIELKIMI LITERAMI | 11 pt |
-| `/cvip xl` | Paski wypełniające pola, procent i punkty na ich tle | 16 pt |
+| Komenda | Wysokość belki | Wysokość paska | Kondycje |
+| --- | --- | --- | --- |
+| `/cvip s` | 76 px | 16 px | 7 pt |
+| `/cvip m` | 148 px | 30 px | 11 pt |
+| `/cvip xl` | 164 px | 36 px | 16 pt |
 
-M i XL mają szeroki rząd trzech zasobów nad potrzebami i opcjonalnym kompasem.
-Belka zajmuje odpowiednio 148 i 164 px (S: 76 px). W wąskich Kondycjach
-pasek HP trafia do osobnej linii. Komendy nie przestawiają natywnych okien,
-nie włączają wyłączonych Kondycji, ale wybierają tryb HUD VIP.
-Własna czcionka pozostaje dostępna w ustawieniach (6–24 pt); ponowne wybranie
-S/M/XL przywraca czcionkę danego wariantu. Punkty HP i many pochodzą z gry;
-siły to `100 − zmęczenie`, bez wymyślonych punktów (pokazujemy `PKT: —`).
+Przy szerokości okna poniżej 680 px potrzeby trafiają pod paski, a poniżej
+550 px nawigacja zajmuje osobny wiersz nad nimi. Belka odpowiednio rośnie.
+W wąskich Kondycjach pasek HP trafia do osobnej linii. Zmiana rozmiaru
+wybiera HUD VIP, pozostawiając natywne okna na miejscu i wyłączone Kondycje
+w dotychczasowym stanie. Własną czcionkę ustawisz w zakresie 6–24 pt.
+Ponowne wybranie S, M lub XL przywraca czcionkę danego wariantu.
 
 
 - `/cvhud vip` — pastelowy pasek i dokowalne okno Kondycje.
@@ -227,8 +237,9 @@ ustaw kombinacje, a jako kod Lua wpisz wybrana funkcje:
 | Alt+3 | `chimera_vip.ui.room_action(3)` | trzecia akcja kontekstowa |
 
 Indeksy oznaczaja biezaca pozycje na liscie, nie stala komende.
-Wyjscia nietypowe sa alfabetycznie sortowane wedlug aktualnych
-kluczy `Room.Info.exits` — tak samo jak klikane etykiety.
+Skróty do nietypowych przejść używają kolejności alfabetycznej z `Room.Info.exits`.
+Przy ponad trzech przejściach belka może wyświetlić `wejscie` wcześniej.
+Numery skrótów sprawdzisz na pełnej liście przejść.
 Po zmianie lokacji bind wykonuje odpowiednia nowa akcje.
 Gdy brak przejscia albo akcji, nie wysyla niczego i zwraca `false`.
 

@@ -66,7 +66,11 @@ local function html_escape(v)
     return tostring(v or ""):gsub("&","&amp;"):gsub("<","&lt;")
         :gsub(">","&gt;"):gsub('"',"&quot;")
 end
-local PROFILES={s={font=7,height=76,bar=41},m={font=11,height=148,bar=64},xl={font=16,height=164,bar=80}}
+local PROFILES={
+    s={font=7,height=76,bar=16,px=11},
+    m={font=11,height=148,bar=30,px=15},
+    xl={font=16,height=164,bar=36,px=19},
+}
 local function profile(settings) return PROFILES[settings.rozmiar] or PROFILES.s end
 local function upper(value)
     local text=tostring(value)

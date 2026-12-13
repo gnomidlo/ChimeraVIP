@@ -2,7 +2,7 @@
 return function(ctx,S,T,gmcp,actions,generation,schedule)
 local HEIGHT,EXITS,GAUGES,BUTTONS=T.HEIGHT,T.EXITS,T.GAUGES,T.BUTTONS
 local clean,compass_html,style,alias=T.clean,T.compass_html,T.style,T.alias
-local special_exit,room_action=actions.special_exit,actions.room_action
+local room_action=actions.room_action
 local current_special_exits,combined_actions=actions.current_special_exits,actions.combined_actions
 local html_escape=T.html_escape
 local resolve_exits
@@ -18,6 +18,7 @@ end
 local function popup(which)
     if S.destroyed or not S.active then return end
     S.popup=which
+    S.exit_page=1
     schedule()
 end
 local function toggle_popup(which)
@@ -74,10 +75,20 @@ local function option(id)
     end
     schedule()
 end
-local function go(cmd)
-    if S.active and not S.destroyed and ctx.settings.kompas and resolve_exits()[cmd] then
-        ctx:send(cmd,true)
-    end
+-- Clicks may arrive between a GMCP room change and the deferred repaint.
+-- Validate the actual command, never dispatch a different exit by slot.
+local function go(cmd,direction)
+    if S.destroyed or not S.active or not cmd or (direction and not ctx.settings.kompas) then return end
+    local exits,key=resolve_exits()
+    if key~=S.exit_room or not exits[cmd] or not S.exits[cmd] then return end
+    if S.popup then popup(nil) end
+    ctx:send(cmd,true)
+end
+local PAGE_SIZE=8
+local function exit_page(delta)
+    if S.popup~="exits" or not S.active or S.destroyed then return end
+    S.exit_page=math.max(1,math.min(S.exit_page+delta,math.ceil(#S.specials/PAGE_SIZE)))
+    schedule()
 end
 local function widget(id,onClick)
     local w=Geyser.Label:new({name="chimeravip2_"..generation.."_"..id,
@@ -103,17 +114,29 @@ local function build()
     for _,name in ipairs({"hud_background","exp_track","exp_over_track"}) do widget(name) end
     for i,exit in ipairs(EXITS) do
         local command=exit[1]
-        widget("exit"..i,command~="" and function() go(command) end or nil)
+        widget("exit"..i,command~="" and function() go(command,true) end or nil)
     end
-    widget("exit_up",function() go("gora") end)
-    widget("exit_down",function() go("dol") end)
+    widget("exit_up",function() go("gora",true) end)
+    widget("exit_down",function() go("dol",true) end)
+    widget("passage_left")
+    widget("passage_right")
+    widget("needs_line")
+    for i=1,3 do
+        local slot=i
+        widget("passage"..i,function()
+            if slot==3 and #S.specials>3 then toggle_popup("exits")
+            else go(S.passages and S.passages[slot]) end
+        end)
+    end
     widget("more",function() toggle_popup("menu") end)
     for i=1,7 do
         local slot=i
         local show=i<=3 and function() toggle_popup(slot) end or nil
         -- Create back to front so every part of a resource can be clicked.
-        for _,id in ipairs({"track","fill","gauge"}) do widget(id..i,show) end
+        widget("gauge"..i,show)
         if show then
+            widget("track"..i,show)
+            widget("fill"..i,show)
             widget("value"..i,show)
             widget("points"..i,show)
         else widget("need_value"..i) end
@@ -150,16 +173,22 @@ local function build()
         local slot=i
         menu_widget("control"..i,function() option(slot) end)
     end
-    for i=1,3 do
+    for i=1,PAGE_SIZE do
         local slot=i
         menu_widget("special"..i,function()
-            if S.active and not S.destroyed and S.popup=="menu"
-                and S.specials[slot] and S.specials[slot]==current_special_exits()[slot] then
-                popup(nil)
-                special_exit(slot)
+            -- Ignore a second click while the next page is still queued.
+            if S.popup~=S.drawn_popup or S.exit_page~=S.drawn_exit_page then return end
+            if S.popup=="exits" then
+                go(S.specials[(S.exit_page-1)*PAGE_SIZE+slot])
+            elseif S.popup=="menu" and slot<=3 then
+                if #S.specials>3 then
+                    if slot==1 then popup("exits") end
+                else go(S.specials[slot]) end
             end
         end)
     end
+    menu_widget("prev_exits",function() exit_page(-1) end)
+    menu_widget("next_exits",function() exit_page(1) end)
     S.floating:hide()
     S.footer_signature=nil
     S.built=true
@@ -191,38 +220,32 @@ local function current_vitals()
     end
     return {}
 end
--- Char.Vitals is percentage data. Exact values must be sourced
--- separately from team / group snapshots, never guessed.
-local function exact(key,view)
-    if key=="hp" and view and view.self then
-        local me=view.self
-        local now,max=tonumber(me.hp_now),tonumber(me.hp_max)
-        if now and max and max>0 then return now,max end
-    end
+-- Group.State supplies points. Never reconstruct them from percentages.
+local function self_member(view)
     local group=gmcp.group()
-    local my_id=view and view.self and view.self.id
-    if type(group)=="table" then
-        for _,member in ipairs(group.members or {}) do
-            if member.self==true or tonumber(member.self)==1
-                or (my_id and tostring(member.id)==tostring(my_id)) then
-                local field,maxfield=nil,nil
-                if key=="hp" then field,maxfield="hp","maxhp"
-                elseif key=="mana" then field,maxfield="mana","maxmana" end
-                if field then
-                    local now,max=tonumber(member[field]),tonumber(member[maxfield])
-                    if now and max and max>0 then return now,max end
-                end
-            end
+    if type(group)~="table" or type(group.members)~="table" then
+        local raw=rawget(_G,"gmcp")
+        local chimera=type(raw)=="table" and raw.Chimera
+        group=chimera and chimera.Group and chimera.Group.State
+    end
+    local id=view and view.self and view.self.id
+    for _,member in ipairs(group and group.members or {}) do
+        if member.self==true or tonumber(member.self)==1 or (id and tostring(member.id)==tostring(id)) then
+            return member
         end
     end
-    return nil,nil
 end
--- Shared by the bars and the details popup. Char.Vitals contains
--- percentages only, including fatigue (the inverse of available energy).
-local function reading(i,raw,view)
+local POINTS={"hp","mana","stamina"}
+local function reading(i,raw,view,member)
     local pct=tonumber(raw)
-    if i==3 and pct then pct=math.max(0,math.min(100,100-pct)) end
-    local now,max=exact(GAUGES[i][1],view)
+    if pct then pct=math.max(0,math.min(100,i==3 and 100-pct or pct)) end
+    local field=POINTS[i]
+    local now,max
+    if member then now,max=tonumber(member[field]),tonumber(member["max"..field]) end
+    if i==1 and (not now or not max or max<=0) and view and view.self then
+        now,max=tonumber(view.self.hp_now),tonumber(view.self.hp_max)
+    end
+    if not now or now<0 or not max or max<=0 then now,max=nil,nil end
     return pct,pct and (math.floor(pct+0.5).."%") or "--",now,max
 end
 local function primary_tint(i,pct)
@@ -243,100 +266,49 @@ local function rectangle(w,x,y,width,height,fill)
     w:setStyleSheet("QLabel {background-color:"..fill..";border:0;border-radius:2px;}")
     w:show()
 end
-local function meter(track,fill,x,y,width,height,pct,tint)
-    rectangle(track,x,y,width,height,"#354054")
-    local amount=pct and math.floor(width*math.max(0,math.min(1,pct/100))) or 0
-    if amount>0 then rectangle(fill,x,y,amount,height,tint) else fill:hide() end
-end
-local function draw_primary(i,x,y,width,height,raw,view)
-    local pct,label,now,max=reading(i,raw,view)
-    local track=S.widgets["track"..i]
-    local fill=S.widgets["fill"..i]
-    local title=S.widgets["gauge"..i]
-    local value=S.widgets["value"..i]
-    local points=S.widgets["points"..i]
-    local name=GAUGES[i][2]
-    local large=ctx.settings.rozmiar=="m" or ctx.settings.rozmiar=="xl"
-    if large then
-        rectangle(track,x,y,width,height,"#181E2B")
-        local xl=ctx.settings.rozmiar=="xl"
-        local rail_y=xl and y or y+height/2
-        local rail_h=xl and height or height/2
-        local amount=pct and math.floor(width*math.max(0,math.min(1,pct/100))) or 0
-        if amount>0 then
-            fill:move(math.floor(x),math.floor(rail_y))
-            fill:resize(amount,math.floor(rail_h))
-            -- Dark fills keep pale overlay text readable at every percentage.
-            local tint=primary_tint(i,pct)
-            if xl then
-                local health=pct and pct<40 and "#773E49" or pct and pct<70 and "#77633D" or "#345F50"
-                tint=({health,"#345779","#6C5C35"})[i]
-            end
-            fill:setStyleSheet("QLabel {background-color:"..tint..";border:0;border-radius:3px;}")
-            fill:show()
-        else fill:hide() end
-        local font=xl and (width<136 and 12 or 16) or (width<136 and 8 or 11)
-        local title_h=xl and 26 or 18
-        local value_y=xl and y+27 or y+1
-        local value_h=xl and 26 or 18
-        local point_y=xl and y+55 or y+19
-        local point_h=xl and 22 or 13
-        local point_font=xl and (width<136 and 8 or 12) or 8
-        local title_width=xl and width-12 or width*0.45-6
-        place(title,x+6,y+(xl and 0 or 1),title_width,title_h,T.upper(name),"text")
-        place(value,x+(xl and 6 or width*0.45),value_y,
-            xl and width-12 or width*0.55-6,value_h,label,"text")
-        place(points,x+6,point_y,width-12,point_h,
-            i~=3 and now and max and string.format("%d / %d",now,max) or "PKT: —","text")
-        for _,w in ipairs({title,value,points}) do
-            w:setStyleSheet("QLabel {background:transparent;border:0;color:#F1F3F8;"
-                .."font-family:'DejaVu Sans Mono';font-size:"..(w==points and point_font or font).."pt;}")
-        end
-        return
-    end
+-- 02A: the points label covers the whole rail, never just the filled part.
+-- This keeps both the text and the percentage column fixed as HP changes.
+local function draw_primary(i,x,y,width,profile,raw,view,member)
+    local pct,label,now,max=reading(i,raw,view,member)
+    local height=profile.bar
+    local px=math.min(profile.px,width<275 and 11 or width<370 and 14 or 19)
+    local side=math.floor(px*3.9)
+    local left=x+side+6
+    local span=width-2*(side+6)
     local tint=primary_tint(i,pct)
-    local tiny=width<100
-    local title_w=tiny and 23 or 44
-    local value_w=math.min(width-title_w,width<150 and 51 or 67)
-    if tiny then name=({"HP","MP","Sił"})[i] end
-    place(title,x,y,title_w,24,name,"text")
-    text_style(title,"#C5CFDF",tiny and 10 or 13)
-    place(value,x+width-value_w,y,value_w,24,label,"text")
-    text_style(value,tint,tiny and 11 or width<150 and 15 or 18,true)
-    local detail=now and max and string.format("%d/%d",now,max)
-    local space=width-title_w-value_w
-    if detail and space>=#detail*8 then
-        place(points,x+title_w,y,space,24,detail,"text")
-        text_style(points,"#96A4BA",12)
-    else points:hide() end
-    meter(track,fill,x,y+26,width,7,pct,tint)
+    local bg=i==2 and "#34577B" or i==3 and "#705B38"
+        or pct and pct<40 and "#773F50" or pct and pct<70 and "#746039" or "#315E51"
+    local title,value=S.widgets["gauge"..i],S.widgets["value"..i]
+    local track,fill,points=S.widgets["track"..i],S.widgets["fill"..i],S.widgets["points"..i]
+    place(title,x,y,side,height,GAUGES[i][2],"text")
+    text_style(title,"#B9C7DC",px)
+    rectangle(track,left,y,span,height,"#2C3546")
+    local amount=pct and math.floor(span*pct/100) or 0
+    if amount>0 then rectangle(fill,left,y,amount,height,bg) else fill:hide() end
+    place(value,x+width-side,y,side,height,label,"text")
+    text_style(value,tint,px+1,true)
+    if now and max then
+        local text=string.format("%d / %d",now,max)
+        local font=math.min(px,math.floor((span-4)/(#text*0.62)))
+        if font>=9 then
+            place(points,left,y,span,height,text,"text",true)
+            points:setStyleSheet("QLabel {background:transparent;border:0;color:#F1F5FB;"..
+                "font-family:'Consolas','DejaVu Sans Mono',monospace;font-size:"..font.."px;font-weight:bold;}")
+            return
+        end
+    end
+    points:hide()
 end
-local function draw_need(i,x,y,width,raw,large)
+local function draw_need(i,x,y,width,height,raw,px)
     local pct=tonumber(raw)
     local warning=pct and ((i==6 and pct>=90) or (i==7 and pct>=50))
-    local tight=width<(large and 108 or 98)
-    local name=tight and ({"Wod.","Syt.","Cięż.","Pan."})[i-3] or GAUGES[i][2]
-    local label,value=S.widgets["gauge"..i],S.widgets["need_value"..i]
-    local track,fill=S.widgets["track"..i],S.widgets["fill"..i]
-    local label_w=tight and 30 or (large and 57 or 53)
-    local value_w=tight and 31 or (large and 48 or 39)
-    local bar_w=math.min(30,width-label_w-value_w-8)
-    local used=label_w+value_w+((bar_w>=16) and bar_w+8 or 0)
-    if width<used then
-        name=({"W","S","C","P"})[i-3]
-        label_w=math.max(10,width-value_w)
-        used=label_w+value_w
-    end
-    -- First/last readings align with the edges of the resource row.
-    x=x+math.floor((width-used)*(i-4)/3)
-    place(label,x,y,label_w,17,name,"text")
-    place(value,x+used-value_w,y,value_w,17,pct and math.floor(pct+0.5).."%" or "--","text")
-    local px=tight and 10 or large and 12 or 11
-    text_style(label,warning and "#ED8998" or "#A4B2C7",px)
-    text_style(value,warning and "#ED8998" or "#DAE3EF",px,warning)
-    if bar_w>=16 then
-        meter(track,fill,x+label_w+4,y+7,bar_w,3,pct,warning and "#ED8998" or "#7386A3")
-    else track:hide(); fill:hide() end
+    local value_w=math.floor(px*3.4)
+    local name=width-value_w<px*3.5 and ({"Wod.","Syt.","Cięż.","Pan."})[i-3] or GAUGES[i][2]
+    local title,value=S.widgets["gauge"..i],S.widgets["need_value"..i]
+    place(title,x,y,width-value_w,height,name,"text",true)
+    place(value,x+width-value_w,y,value_w,height,pct and math.floor(pct+0.5).."%" or "—","text")
+    text_style(title,warning and "#ED8998" or "#A8B7CE",px)
+    text_style(value,warning and "#ED8998" or "#D7E1EF",px,true)
 end
 local function float_actions(width)
     local items=ctx.settings.akcje and combined_actions() or {}
@@ -450,37 +422,104 @@ local function draw_experience(width,vitals)
     number:setStyleSheet("QLabel {background:transparent;border:0;color:#D5C3E7;"
         .."font-family:'DejaVu Sans Mono';font-size:7pt;}")
 end
-resolve_exits=function()
-    local room=gmcp.room()
-    local exits=type(room)=="table" and room.exits
-    if type(exits)~="table" or next(exits)==nil then
-        local raw=rawget(_G,"gmcp")
-        local fallback=type(raw)=="table" and raw.Room and raw.Room.Info
-        exits=type(fallback)=="table" and fallback.exits or exits
-    end
-    local found={}
-    if type(exits)=="table" then
-        for key,value in pairs(exits) do
-            -- Normalize keyed Room.Info.exits AND older array forms.
-            local command=type(key)=="string" and key or
-                (type(value)=="string" and value or
-                 (type(value)=="table" and (value.command or value.direction)))
-            if type(command)=="string" and command~="" then
-                found[command:lower()]=true
-            end
+local function room_key(room)
+    if type(room)~="table" or not room.id then return end
+    local instance=tonumber(room.instance) or 0
+    return tostring(room.id):lower()..(instance>0 and "#"..instance or "")
+end
+local function collect_exits(found,exits)
+    if type(exits)~="table" then return end
+    for key,value in pairs(exits) do
+        -- A keyed exit with a false target still exists.
+        local cmd=type(key)=="string" and key or (type(value)=="string" and value or
+            (type(value)=="table" and (value.command or value.direction)))
+        if type(cmd)=="string" and cmd~="" and not cmd:find("[\r\n]") then
+            found[cmd:lower()]=true
         end
     end
-    return found
+end
+resolve_exits=function()
+    local room=gmcp.room()
+    local raw=rawget(_G,"gmcp")
+    local info=type(raw)=="table" and raw.Room and raw.Room.Info
+    local key,raw_key=room_key(room),room_key(info)
+    local found={}
+    collect_exits(found,type(room)=="table" and room.exits)
+    -- Supplement partial direction lists only within the same room/instance.
+    if type(info)=="table" and ((key and key==raw_key) or (not key and not next(found))) then
+        collect_exits(found,info.exits)
+    end
+    return found,key or raw_key
+end
+local function dungeon(cmd)
+    return cmd=="wejscie" or cmd=="wejście"
+end
+local function shorten(text,n)
+    local result={}
+    for c in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        if #result==n then result[n]="…"; break end
+        result[#result+1]=c
+    end
+    return table.concat(result)
+end
+-- Locally rendered arch. The amber background and text remain meaningful
+-- even on Qt builds without SVG support.
+local door_svg='<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24">'..
+    '<path d="M4 21V10a8 8 0 0 1 16 0v11M2 21h20M8 21V10a4 4 0 0 1 8 0v11M13 14h1" '..
+    'fill="none" stroke="#F8C56D" stroke-width="2" stroke-linecap="round"/></svg>'
+local door_icon="<img style='vertical-align:middle;' src='data:image/svg+xml,"..
+    door_svg:gsub("[^%w%-%.]",function(c) return string.format("%%%02X",c:byte()) end).."'>"
+local function draw_passages(x,top)
+    local all=S.specials
+    local slots={all[1],all[2],all[3]}
+    if #all>3 then
+        slots[3]=nil
+        -- The display may promote a portal, but the three public binds
+        -- always use the complete alphabetically sorted list.
+        for _,cmd in ipairs(all) do
+            if dungeon(cmd) and not dungeon(slots[1]) then slots[2]=cmd; break end
+        end
+    end
+    S.passages=slots
+    rectangle(S.widgets.passage_left,x,top,1,52,"#354054")
+    rectangle(S.widgets.passage_right,x+109,top,1,52,"#354054")
+    local count=math.min(3,#all)
+    local step=count==3 and 17 or 23
+    local y=top+math.floor((52-count*step)/2)
+    for i=1,3 do
+        local w=S.widgets["passage"..i]
+        if i<=count then
+            local cmd=slots[i]
+            local portal=dungeon(cmd)
+            local title=cmd and shorten(cmd,11) or "+"..(#all-2).." pozostałe"
+            local hint=portal and "Wejście do mini-dungeonu · "..cmd or cmd or "Wszystkie przejścia"
+            local fg=portal and "#FFDA90" or "#BDCBE0"
+            local prefix=portal and door_icon or cmd and "↳" or ""
+            w:move(x+6,y+(i-1)*step)
+            w:resize(98,step-1)
+            w:setStyleSheet("QLabel {background:"..(portal and "#453725" or "transparent")..
+                ";border:"..(portal and "1px solid #80613A" or "0")..";border-radius:4px;"..
+                "font-family:'Segoe UI';font-size:"..(count==3 and 10 or 11).."px;}"..
+                "QLabel:hover {background:"..(portal and "#5E492C" or "#35445D")..";}")
+            w:echo("<center><font color='"..fg.."'>"..prefix.." "..html_escape(title).."</font></center>")
+            if w.setToolTip then w:setToolTip(html_escape(hint)) end
+            w:show()
+        else w:hide() end
+    end
 end
 -- Popups reuse the floating action area. Hide inactive children explicitly:
 -- showing a Geyser parent can also bring back children from its previous view.
-local function draw_popup(width,vitals,view,states)
+local function draw_popup(width,vitals,view,states,member)
     local pool=S.menu_widgets
     local is_menu=S.popup=="menu"
-    local count=is_menu and math.min(3,#S.specials) or 0
+    local list=S.popup=="exits"
+    local total=#S.specials
+    local pages=math.max(1,math.ceil(total/PAGE_SIZE))
+    local start=list and (S.exit_page-1)*PAGE_SIZE or 0
+    local count=list and math.min(PAGE_SIZE,total-start) or (total>3 and 1 or total)
     local w=math.min(324,width-16)
-    local h=is_menu and (194+24*count) or 65
-    local x,y=width-w-8,280-h
+    local h=list and (38+24*count+(pages>1 and 27 or 0)) or is_menu and (194+24*count) or 65
+    local x,y=list and 8 or width-w-8,280-h
     local pad=9
     local inner=w-2*pad
     S.floating:show()
@@ -497,13 +536,30 @@ local function draw_popup(width,vitals,view,states)
         if hint and type(item.setToolTip)=="function" then item:setToolTip(hint) end
     end
     cell("menu_close",inner-24,5,24,"×","#DCE3EE","Zamknij")
+    local function passage(slot,top)
+        local idx=start+slot
+        local cmd=S.specials[idx]
+        local prefix=idx<=3 and idx.." · " or ""
+        cell("special"..slot,0,top,inner,prefix..shorten(cmd,31),dungeon(cmd) and "#FFDA90" or "#CBD9EA",cmd)
+    end
+    if list then
+        cell("menu_title",0,5,inner-28,"Przejścia · "..S.exit_page.." / "..pages,"#DCE3EE")
+        for i=1,count do passage(i,31+(i-1)*24) end
+        if pages>1 then
+            local half=math.floor((inner-4)/2)
+            if S.exit_page>1 then cell("prev_exits",0,33+count*24,half,"‹ Wstecz","#C3A9E8","Poprzednia strona") end
+            if S.exit_page<pages then cell("next_exits",half+4,33+count*24,half,"Dalej ›","#C3A9E8","Następna strona") end
+        end
+        return
+    end
     if not is_menu then
         local i=S.popup
         local raw=vitals[GAUGES[i][1]]
-        local _,label,now,max=reading(i,raw,view)
-        local detail=now and max and string.format("Punkty  %d / %d",now,max) or "Punkty  —"
-        if i==3 then detail="Zmęczenie  "..(tonumber(raw) and math.floor(tonumber(raw)+0.5).."%" or "—") end
-        cell("menu_title",0,5,inner-28,GAUGES[i][2].."   "..label,"#DCE3EE")
+        local _,label,now,max=reading(i,raw,view,member)
+        local detail=now and max and string.format("%d / %d · brakuje %d pkt",now,max,math.max(0,max-now)) or "Punkty  —"
+        local title=GAUGES[i][2].."   "..label
+        if i==3 then title=title.." · Zmęczenie "..(tonumber(raw) and math.floor(tonumber(raw)+0.5).."%" or "—") end
+        cell("menu_title",0,5,inner-28,title,"#DCE3EE")
         cell("detail",0,31,inner,detail,"#BFCBE1")
         return
     end
@@ -527,9 +583,10 @@ local function draw_popup(width,vitals,view,states)
         cell("control"..i,(i-7)*(third+4),163,third,BUTTONS[i].label,
             i==9 and "#C3A9E8" or "#C3CCDD",BUTTONS[i].command)
     end
-    for i=1,count do
-        local cmd=S.specials[i]
-        cell("special"..i,0,189+(i-1)*24,inner,"↳ "..cmd,"#E7BC78",cmd)
+    if total>3 then
+        cell("special1",0,189,inner,"Wszystkie przejścia ("..total..")","#E7BC78","Pokaż wszystkie przejścia")
+    else
+        for i=1,count do passage(i,189+(i-1)*24) end
     end
 end
 local function draw_compass(left,top,exits)
@@ -576,11 +633,11 @@ local function stable_key(value,depth,seen)
     seen[value]=nil
     return "{"..table.concat(out,",").."}"
 end
-local function frame_signature(width,view,exits,vitals,states)
+local function frame_signature(width,view,exits,vitals,states,member,key)
     local snapshot={
         width=width,height=HEIGHT,size=ctx.settings.rozmiar,
         actions_visible=ctx.settings.akcje,compass=ctx.settings.kompas,popup=S.popup,
-        room=gmcp.room(),group=gmcp.group(),view=view,
+        room=key,member=member,view=view,exit_page=S.popup=="exits" and S.exit_page,
         exits=exits,vitals=vitals,progress=S.exp_progress,
         actions=ctx.settings.akcje and combined_actions() or {},
         options=states,
@@ -590,14 +647,27 @@ end
 local function draw_footer(view)
     if not S.built then return end
     local profile=T.profile(ctx.settings)
-    HEIGHT=profile.height
     local width=math.max(320,tonumber((getMainWindowSize())) or 1200)
-    local exits=resolve_exits()
+    local stacked=width<550
+    local below=width<680
+    local needs_rows=(not below or width<360) and 2 or 1
+    local nav_extra=stacked and 56 or 0
+    local need_extra=below and needs_rows*21 or 0
+    HEIGHT=profile.height+nav_extra+need_extra
+    local exits,key=resolve_exits()
+    local member=self_member(view)
     local vitals=current_vitals()
+    if S.popup=="exits" and S.exit_room~=key then S.popup=nil end
     local states=S.popup=="menu" and menu_state() or nil
-    local signature=frame_signature(width,view,exits,vitals,states)
+    local signature=frame_signature(width,view,exits,vitals,states,member,key)
     if S.footer_signature==signature then return end
     S.footer_signature=signature
+    S.exits,S.exit_room=exits,key
+    S.specials=current_special_exits(exits)
+    if S.popup=="exits" then
+        if #S.specials<=3 then S.popup=nil
+        else S.exit_page=math.min(S.exit_page,math.ceil(#S.specials/PAGE_SIZE)) end
+    end
     if S.footer_height~=HEIGHT or S.footer_width~=width then
         S.root:move(0,-HEIGHT)
         S.root:resize("100%",HEIGHT)
@@ -605,38 +675,60 @@ local function draw_footer(view)
         if S.footer_height~=HEIGHT then setBorderBottom(HEIGHT) end
         S.footer_height,S.footer_width=HEIGHT,width
     end
-    local large=ctx.settings.rozmiar=="m" or ctx.settings.rozmiar=="xl"
-    local edge=width>=640 and 12 or 6
-    local gap=width>=760 and 22 or width>=550 and 14 or 6
-    local lower_y=large and profile.bar+14 or 6
-    local left=edge+(ctx.settings.kompas and 90+gap or 0)
-    local right=width-edge-32-gap
-    local space=right-left
+    local edge=width>=850 and 11 or 7
+    local gap=width>=850 and 13 or 8
+    local body=profile.height-14
+    local nav_y=stacked and 3 or math.floor((body-52)/2)
+    local passage_x=edge+(ctx.settings.kompas and 90+gap or 0)
+    local more_x=width-edge-32
     local bg=S.widgets.hud_background
     rectangle(bg,0,0,width,HEIGHT,"#1C2330")
     bg:setStyleSheet("QLabel {background-color:#1C2330;border:0;border-top:1px solid #3C465B;}")
-    draw_compass(edge,lower_y,exits)
+    draw_compass(edge,nav_y,exits)
+    draw_passages(passage_x,nav_y)
     local more=S.widgets.more
-    place(more,width-edge-32,lower_y+5,32,40,"•••","text")
+    place(more,more_x,nav_y+6,32,40,"•••","text")
     more:setStyleSheet("QLabel {background-color:"..(S.popup=="menu" and "#333B50" or "#1C2330")..
         ";border:0;border-radius:4px;color:#BECAE0;font-size:15px;}"..
         "QLabel:hover {background-color:#354156;color:#C3A9E8;}")
     if type(more.setToolTip)=="function" then more:setToolTip("ChimeraVIP · Opcje i przejścia") end
-    -- S keeps its 76 px border. M and XL retain full-width bars and large type.
-    local start=large and edge or left
-    local span=large and width-edge*2 or space
-    local cell=math.floor((span-2*gap)/3)
-    for i=1,3 do
-        draw_primary(i,start+(i-1)*(cell+gap),6,cell,profile.bar,vitals[GAUGES[i][1]],view)
+
+    -- The 110 px passage column is reserved even if the room has no special exits.
+    local left=stacked and edge or passage_x+110+gap
+    local right=stacked and width-edge or more_x-gap
+    local need_px=width<850 and 10 or math.min(profile.px,14)
+    local needs_w=below and math.min(right-left,needs_rows==1 and 368 or 204) or need_px*17
+    local need_x,need_y
+    if below then
+        S.widgets.needs_line:hide()
+        need_x=left+math.floor((right-left-needs_w)/2)
+        need_y=nav_extra+body
+    else
+        need_x=right-needs_w
+        need_y=math.floor((body-46)/2)
+        rectangle(S.widgets.needs_line,need_x,need_y+2,1,42,"#354054")
+        right=need_x-gap
+        need_x=need_x+gap
+        needs_w=needs_w-gap
     end
+    local columns=4/needs_rows
+    local cell=math.floor(needs_w/columns)
     for i=4,7 do
-        draw_need(i,left+math.floor((i-4)*space/4),lower_y+(large and 16 or 36),
-            math.floor(space/4),vitals[GAUGES[i][1]],large)
+        local x=need_x+((i-4)%columns)*cell
+        local y=need_y+math.floor((i-4)/columns)*(below and 21 or 24)
+        draw_need(i,x,y,cell-4,20,vitals[GAUGES[i][1]],need_px)
+    end
+    local block=math.min(right-left,460)
+    local x=left+math.floor((right-left-block)/2)
+    local step=profile.bar+math.floor((body-profile.bar*3)/4)
+    local top=nav_extra+math.floor((body-2*step-profile.bar)/2)
+    for i=1,3 do
+        draw_primary(i,x,top+(i-1)*step,block,profile,vitals[GAUGES[i][1]],view,member)
     end
     draw_experience(width,vitals)
+    S.drawn_popup,S.drawn_exit_page=S.popup,S.exit_page
     if S.popup then
-        S.specials=current_special_exits()
-        draw_popup(width,vitals,view,states)
+        draw_popup(width,vitals,view,states,member)
     else
         float_actions(width)
         for _,item in pairs(S.menu_widgets) do item:hide() end

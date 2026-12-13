@@ -1,3 +1,11 @@
+## 0.217 — Aksamit 02A
+
+- Kompas po lewej i stała kolumna 110 px przywracają klikalne przejścia z `Room.Info.exits`, także przy ukrytym kompasie. Profil pamięta wybór widoczności róży wiatrów.
+- Złota brama wyróżnia `wejscie` i `wejście` nawet przy długiej liście wyjść. Pełną listę można rozwinąć bez zmiany kolejności skrótów.
+- Trzy mniejsze paski pokazują punkty na środku i procenty po prawej. Siły korzystają z `stamina` i `maxstamina` własnej postaci. Bez danych punktowych pozostaje procent.
+- Woda, sytość, ciężar i panika tworzą zwartą grupę. Na wąskim ekranie belka układa elementy w dodatkowych wierszach.
+- Przed wysłaniem komendy belka sprawdza aktualną lokację, instancję i dostępność przejścia.
+
 ## 0.216
 
 - Dolna belka VIP ma szersze paski życia, many i sił. Kliknięcie zasobu pokazuje szczegóły. Rozmiary S, M i XL zachowują poprzednią wysokość.

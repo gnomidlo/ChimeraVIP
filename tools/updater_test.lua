@@ -13,7 +13,7 @@ function raiseEvent() end
 function getMudletHomeDir() return root end
 local function emit(event,...)
     local callbacks={}; for _,h in pairs(handlers) do if h.event==event then callbacks[#callbacks+1]=h.fn end end
-    for _,fn in ipairs(callbacks) do fn(event,unpack(arg)) end
+    for _,fn in ipairs(callbacks) do fn(event,...) end
 end
 local function write(path,data) local f=assert(io.open(path,'wb')); assert(f:write(data)); assert(f:close()) end
 local function read(path) local f=assert(io.open(path,'rb')); local s=f:read('*a'); f:close(); return s end
